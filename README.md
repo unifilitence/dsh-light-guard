@@ -138,3 +138,12 @@ npm test
 
 - 流窗口裁剪思路参考并致谢 MIT 开源插件 [456erddgr/dsh-lag-guard](https://github.com/456erddgr/dsh-lag-guard)。
 - Licensed under the [MIT License](./LICENSE).
+
+---
+
+## 🧩 同作者其他 DSH 插件 / More DSH Plugins
+
+| 插件 | 一句话定位 | 开源仓库 |
+|---|---|---|
+| **dsh-light-guard（轻量护航）** | 零后台轮询的性能护航、官方 API 可逆冷归档、前后端内存归因与按需体检（当前仓库） | [unifilitence/dsh-light-guard](https://github.com/unifilitence/dsh-light-guard) |
+| **dsh-notify-say（会说话的通知）** | DSH 桌面端语音完成播报（Windows TTS 开箱即用 / 可选 VOICEVOX），等子代理全跑完再喊你 | [unifilitence/dsh-notify-say](https://github.com/unifilitence/dsh-notify-say) |
