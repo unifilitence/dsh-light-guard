@@ -6,6 +6,13 @@
 
 ---
 
+## v0.7.8 (2026-12-07)
+- **发现的问题**（感谢 `@JNNarrator` 在 [Issue #1](https://github.com/unifilitence/dsh-light-guard/issues/1) 的详实反馈）：在 macOS 桌面端从 Dock / Finder 启动 DSH 时，宿主进程 `process.env` 中不导出 `DSH_HOME`，导致 `resolveDshHome()` 返回空串，所有宿主接口返回 `HTTP 503 home-unavailable`，体检与配置保存不可用。
+- **改了什么**：
+  - 升级 `lib/config-store.js` 的 `resolveDshHome()` 为三层跨平台兜底：`env.DSH_HOME` → 宿主 `ctx.baseDir` 反推（兼容 `<DSH_HOME>/profiles/<name>` 自定义路径）→ 默认 `~/.dsh`（带 `path.isAbsolute` 与目录存在性校验，避免误判）；
+  - 强化路由守卫 `path.isAbsolute(home)` 断言，并为 `lib/scanner.js`、`lib/archiver.js` 的导出入口补齐空/非法 `home` 防御，防止直接调用时误扫当前工作目录；
+  - 新增跨平台 `resolveDshHome` 与空路径防御单元测试。
+
 ## v0.7.7 (2026-11-28)
 - **发现的问题**：在 `v0.7.6` 实测中发现，即便只对 `notification` 打字机流帧插 `setTimeout(150ms)`，也会因模型每秒产生 30–60 帧而在流层形成「慢动作限速」效应（例如 150 帧原本 3 秒播完会被拉长至 22.5 秒），导致切回窗口时已完成任务仍停留在输出中。根因在于 DSH 的 `assistant-stream` 有严格连续 `revision` 校验，流层既不能丢帧合并、也不能插定时器等待；真正的合并重绘只能由宿主在 React 状态层原生实现。
 - **改了什么**：

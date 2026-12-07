@@ -4,7 +4,7 @@ import { mkdtemp, mkdir, readFile, writeFile, utimes, stat, rm } from "node:fs/p
 import os from "node:os";
 import path from "node:path";
 
-import { PRESETS, applyPreset, readConfig, sanitizeConfig, writeConfig } from "../lib/config-store.js";
+import { PRESETS, applyPreset, readConfig, resolveDshHome, sanitizeConfig, writeConfig } from "../lib/config-store.js";
 import { runFullScan, scanSessions, scanStorages } from "../lib/scanner.js";
 import { isSafeSegment, listArchive, previewArchive, restoreArchive, runArchive, syncArchiveCache } from "../lib/archiver.js";
 import { registerRoutes } from "../lib/index.js";
@@ -259,4 +259,44 @@ test("client bundle: parses as classic script and guards duplicate registration"
   fn(fakeWindow);
   assert.equal(seen.has("dsh-light-guard"), true);
   assert.doesNotThrow(() => fn(fakeWindow));
+});
+
+test("resolveDshHome: env, baseDir, ~/.dsh fallback, and empty-home guards", async () => {
+  const tmpRoot = await mkdtemp(path.join(os.tmpdir(), "dsh-home-fallback-"));
+  try {
+    // 1. Explicit DSH_HOME env wins
+    const customEnv = path.join(tmpRoot, "env-dsh");
+    assert.equal(resolveDshHome({ DSH_HOME: customEnv }, { homedir: tmpRoot }), path.resolve(customEnv));
+
+    // 2. Host baseDir under <DSH_HOME>/profiles/desktop infers <DSH_HOME>
+    const customInstall = path.join(tmpRoot, "custom-dsh");
+    const profileDir = path.join(customInstall, "profiles", "desktop");
+    await mkdir(profileDir, { recursive: true });
+    assert.equal(resolveDshHome({}, { baseDir: profileDir, homedir: tmpRoot }), path.resolve(customInstall));
+
+    // 3. Negative path: non-existent ~/.dsh returns empty string
+    const emptyUser = path.join(tmpRoot, "no-dsh-user");
+    await mkdir(emptyUser, { recursive: true });
+    assert.equal(resolveDshHome({}, { homedir: emptyUser }), "");
+
+    // 4. Default ~/.dsh fallback when directory exists (macOS Dock/Finder launch)
+    const macUser = path.join(tmpRoot, "mac-user");
+    const defaultDsh = path.join(macUser, ".dsh");
+    await mkdir(path.join(defaultDsh, "profiles"), { recursive: true });
+    assert.equal(resolveDshHome({}, { homedir: macUser }), defaultDsh);
+
+    // 5. Direct-call empty/relative home guards in scanner & archiver
+    const sRes = await scanSessions("");
+    assert.equal(sRes.totalCount, 0);
+    const stRes = await scanStorages("relative/path");
+    assert.equal(stRes.totalFiles, 0);
+    const pRes = await previewArchive("");
+    assert.equal(pRes.ok, false);
+    assert.equal(pRes.reason, "home-unavailable");
+    const lRes = await listArchive("");
+    assert.equal(lRes.ok, false);
+    assert.equal(lRes.reason, "home-unavailable");
+  } finally {
+    await rm(tmpRoot, { recursive: true, force: true });
+  }
 });
