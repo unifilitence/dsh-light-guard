@@ -7,7 +7,7 @@ import path from "node:path";
 import { PRESETS, applyPreset, readConfig, resolveDshHome, sanitizeConfig, writeConfig } from "../lib/config-store.js";
 import { runFullScan, scanSessions, scanStorages } from "../lib/scanner.js";
 import { isSafeSegment, listArchive, previewArchive, restoreArchive, runArchive, syncArchiveCache } from "../lib/archiver.js";
-import { registerRoutes } from "../lib/index.js";
+import { apply, registerRoutes } from "../lib/index.js";
 
 async function makeTempHome() {
   const dir = await mkdtemp(path.join(os.tmpdir(), "dsh-light-guard-test-"));
@@ -299,4 +299,42 @@ test("resolveDshHome: env, baseDir, ~/.dsh fallback, and empty-home guards", asy
   } finally {
     await rm(tmpRoot, { recursive: true, force: true });
   }
+});
+
+test("apply(ctx): registers all 10 routes under strict Cordis Proxy without throwing on un-injected baseDir", async () => {
+  const routes = new Map();
+  const fakeConnection = {
+    fetch: {
+      register(def) {
+        routes.set(def.path, def);
+        return () => routes.delete(def.path);
+      }
+    }
+  };
+  const warnings = [];
+  const strictProxy = (allowedKeys, backing) => new Proxy(backing, {
+    get(target, prop, receiver) {
+      if (typeof prop === "string" && !allowedKeys.has(prop)) {
+        throw new Error(`cannot get property "${prop}" without inject`);
+      }
+      return Reflect.get(target, prop, receiver);
+    }
+  });
+
+  const baseCtx = {
+    get(serviceName) {
+      if (serviceName === "logger") return { warn: (...a) => warnings.push(a.join(" ")) };
+      return undefined;
+    },
+    inject(deps, cb) {
+      const scopeBacking = { connection: fakeConnection };
+      const scope = strictProxy(new Set(deps), scopeBacking);
+      cb(scope);
+    }
+  };
+  const ctx = strictProxy(new Set(["inject", "get"]), baseCtx);
+
+  assert.doesNotThrow(() => apply(ctx));
+  assert.equal(warnings.length, 0, `unexpected warnings: ${warnings.join("; ")}`);
+  assert.equal(routes.size, 10, "all 10 host routes must register under strict Cordis Proxy");
 });

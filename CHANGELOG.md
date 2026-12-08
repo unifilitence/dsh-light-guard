@@ -6,6 +6,14 @@
 
 ---
 
+## v0.7.9 (2026-12-09)
+- **发现的问题**（感谢 `@iridiumgit` 在 [Issue #2](https://github.com/unifilitence/dsh-light-guard/issues/2) 的精准排查）：`v0.7.8` 在 `lib/index.js` 的 `apply()` 中直接访问了未声明在 `inject` 列表里的 `scope.baseDir`；DSH 的 Cordis 上下文是严格 Proxy，访问未 inject 属性会直接抛出 `cannot get property "baseDir" without inject`，且被外层裸 `catch {}` 静默吞掉，导致全部 10 个宿主路由未注册（所有接口返回 404）。
+- **改了什么**：
+  - 改为通过 `ctx.get("baseDir", false)` + 独立 `try/catch` 安全读取可选服务，绝不直接访问 Cordis Proxy 上未 inject 的属性；
+  - 移除 `apply()` 的裸 `catch {}`，路由注册失败及 `connection.fetch.register` 缺失时均通过 `logger.warn` / `console.warn` 输出明确告警；
+  - 修正客户端 404 提示文案，不再在接口未注册时误导用户反复重启；
+  - 新增模拟严格 Cordis Proxy（访问未 inject 属性必抛错）的单元测试，防止同类回归。
+
 ## v0.7.8 (2026-12-07)
 - **发现的问题**（感谢 `@JNNarrator` 在 [Issue #1](https://github.com/unifilitence/dsh-light-guard/issues/1) 的详实反馈）：在 macOS 桌面端从 Dock / Finder 启动 DSH 时，宿主进程 `process.env` 中不导出 `DSH_HOME`，导致 `resolveDshHome()` 返回空串，所有宿主接口返回 `HTTP 503 home-unavailable`，体检与配置保存不可用。
 - **改了什么**：
