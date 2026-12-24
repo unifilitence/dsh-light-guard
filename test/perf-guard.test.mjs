@@ -6,7 +6,7 @@ import path from "node:path";
 
 import { PRESETS, applyPreset, readConfig, resolveDshHome, sanitizeConfig, writeConfig } from "../lib/config-store.js";
 import { decodeWorkspaceLabel, readSessionMeta, runFullScan, scanProfileEnvironment, scanSessions, scanStorages } from "../lib/scanner.js";
-import { isSafeSegment, listArchive, previewArchive, restoreArchive, runArchive, syncArchiveCache } from "../lib/archiver.js";
+import { archiveIndexPath, isSafeSegment, listArchive, previewArchive, restoreArchive, runArchive, syncArchiveCache } from "../lib/archiver.js";
 import { apply, registerRoutes } from "../lib/index.js";
 
 async function makeTempHome() {
@@ -160,6 +160,118 @@ test("archiver: path guard, active-session guard, reversible archive and restore
   } finally {
     await rm(home, { recursive: true, force: true });
   }
+});
+
+test("archive: appending to an existing log invalidates a preview even with an old directory timestamp", async (t) => {
+  const home = await makeTempHome();
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const { items } = await previewArchive(home);
+  const [{ workspace, sessionId, mtimeMs }] = items;
+  const dir = path.join(home, "sessions", workspace, sessionId);
+  const file = path.join(dir, "session.v4.jsonl.zstd");
+  const old = new Date(mtimeMs);
+  await writeFile(file, "new data", { flag: "a" });
+  await utimes(dir, old, old);
+  let detaches = 0;
+  const registry = { list: () => [{ sessionIds: [sessionId], detachSession() { detaches++; } }] };
+  const active = await runArchive(home, items, { workspaceRegistry: registry });
+  assert.equal(active.movedCount, 0);
+  assert.deepEqual(active.failed, [{ workspace, sessionId, reason: "active-session-guard" }]);
+  await utimes(file, old, old);
+  const stale = await runArchive(home, items, { workspaceRegistry: registry });
+  assert.equal(stale.movedCount, 0);
+  assert.deepEqual(stale.failed, [{ workspace, sessionId, reason: "preview-stale" }]);
+  assert.equal(detaches, 0);
+  assert.equal((await listArchive(home)).totalCount, 0);
+  assert.equal((await stat(file)).size, 4104);
+});
+
+test("archive: a write during workspace detach cancels the move and restores membership", async (t) => {
+  const home = await makeTempHome();
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const { items } = await previewArchive(home);
+  const [{ workspace, sessionId }] = items;
+  const file = path.join(home, "sessions", workspace, sessionId, "session.v4.jsonl.zstd");
+  const ws = {
+    id: "project", sessionIds: [sessionId],
+    async detachSession() { this.sessionIds = []; await writeFile(file, "live", { flag: "a" }); },
+    async attachSession(id) { this.sessionIds.push(id); }
+  };
+  const registry = { list: () => [ws], get: (id) => id === ws.id ? ws : null };
+  const result = await runArchive(home, items, { workspaceRegistry: registry });
+  assert.equal(result.movedCount, 0);
+  assert.deepEqual(result.failed, [{ workspace, sessionId, reason: "active-session-guard" }]);
+  assert.deepEqual(ws.sessionIds, [sessionId]);
+  assert.equal((await stat(file)).size, 4100);
+});
+
+test("archive list: paging across 260 matches includes every entry once, newest first", async (t) => {
+  const home = await makeTempHome();
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const entries = Array.from({ length: 260 }, (_, n) => ({
+    workspace: "ws", sessionId: "s" + n, title: n % 2 ? "odd" : "even", bytes: 50
+  }));
+  await mkdir(path.dirname(archiveIndexPath(home)), { recursive: true });
+  await writeFile(archiveIndexPath(home), JSON.stringify({ version: 1, entries }));
+  const ids = [];
+  for (let page = 1; page <= 6; page++) {
+    const result = await listArchive(home, "", page);
+    assert.equal(result.page, page);
+    assert.equal(result.pageCount, 6);
+    assert.equal(result.entries.length, page === 6 ? 10 : 50);
+    ids.push(...result.entries.map(e => e.sessionId));
+  }
+  assert.deepEqual(ids, entries.map(e => e.sessionId).reverse());
+  const routes = new Map();
+  const dispose = registerRoutes({ fetch: { register(def) { routes.set(def.path, def); } } }, () => home);
+  t.after(dispose);
+  const route = routes.get("/api/dsh-light-guard/archive/list");
+  const result = await (await route.fetch(new Request("http://localhost/api/dsh-light-guard/archive/list?q=odd&page=99"))).json();
+  assert.equal(result.page, 3);
+  assert.equal(result.matchedCount, 130);
+  assert.equal(result.entries.length, 30);
+  assert.equal(result.entries.at(-1).sessionId, "s1");
+  assert.equal((await listArchive(home, "missing", -1)).page, 1);
+});
+
+test("archive routes serialize run, sync and restore across tabs without blocking reads", async (t) => {
+  const home = await makeTempHome();
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const { items } = await previewArchive(home);
+  const { workspace, sessionId } = items[0];
+  const calls = [];
+  let entered, release;
+  const started = new Promise(resolve => { entered = resolve; });
+  const resume = new Promise(resolve => { release = resolve; });
+  const ws = {
+    id: "w", sessionIds: [sessionId],
+    async detachSession() { this.sessionIds = []; entered(); await resume; },
+    async attachSession(id) { this.sessionIds.push(id); }
+  };
+  const routes = new Map();
+  const dispose = registerRoutes({ fetch: { register(def) { routes.set(def.path, def); } } },
+    () => home, () => ({ list: () => [ws], get: () => ws }));
+  t.after(dispose);
+  async function send(action) {
+    const url = "/api/dsh-light-guard/archive/" + action;
+    const request = new Request("http://localhost" + url, action === "list" ? {} : { method: "POST", body: JSON.stringify({ items }) });
+    const res = await routes.get(url).fetch(request);
+    calls.push(action);
+    return res.json();
+  }
+  const move = send("run");
+  await started;
+  const sync = send("sync-cache");
+  const restore = send("restore");
+  const read = await send("list");
+  release();
+  assert.equal(read.totalCount, 0);
+  assert.equal((await move).movedCount, 1);
+  assert.equal((await sync).ok, true);
+  assert.equal((await restore).restoredCount, 1);
+  assert.deepEqual(calls, ["list", "run", "sync-cache", "restore"]);
+  assert.equal((await listArchive(home)).totalCount, 0);
+  assert.equal((await stat(path.join(home, "sessions", workspace, sessionId))).isDirectory(), true);
 });
 
 test("host routes: registerRoutes binds and disposes all 10 endpoints cleanly", async () => {
@@ -476,7 +588,7 @@ test("archiver #4 & #5: supports ~-encoded workspace segments, decodes labels, f
 test("client #6: cold archive, restore, and sync-cache trigger ctx.sessions.refresh() with fallback hint", async () => {
   const clientSrc = await readFile(new URL("../lib/client.js", import.meta.url), "utf8");
 
-  function mountClient({ sessionsSvc }) {
+  function mountClient({ sessionsSvc, previewItems, delayedPreview }) {
     const states = [];
     let cursor = 0;
     const effects = [];
@@ -504,7 +616,11 @@ test("client #6: cold archive, restore, and sync-cache trigger ctx.sessions.refr
       if (url.endsWith("/config")) return respond({ ok: true, value: { archiveMinAgeDays: 30, archiveMinSizeMB: 0 }, hostVersion: "0.10.1", diskVersion: "0.10.1" });
       if (url.endsWith("/scan")) return respond({ ok: true, report: { durationMs: 1, warnings: [], sessions: { totalCount: 1, totalMB: 1, buckets: { olderThan30d: { count: 0, mb: 0 } } }, storages: { totalFiles: 0, totalMB: 0, dirs: [] } } });
       if (url.includes("/archive/list")) return respond({ ok: true, totalCount: 1, matchedCount: 1, totalMB: 1.5, entries: [{ workspace: "ws1", sessionId: "sess-archived-1", title: "旧会话", mb: 1.5 }] });
-      if (url.endsWith("/archive/preview")) return respond({ ok: true, selectedCount: 1, items: [{ workspace: "ws1", workspaceLabel: "ws1", sessionId: "sess-old-1", title: "待归档会话", isSubagent: false, ageDays: 45, mb: 2.1 }], skipped: { subagent: 0, active: 0 } });
+      if (url.endsWith("/archive/preview")) {
+        if (delayedPreview) return respond(await delayedPreview(JSON.parse(opts.body).includeSubagents));
+        const items = previewItems ?? [{ workspace: "ws1", workspaceLabel: "ws1", sessionId: "sess-old-1", title: "待归档会话", isSubagent: false, ageDays: 45, mb: 2.1 }];
+        return respond({ ok: true, selectedCount: items.length, items, skipped: { subagent: 0, active: 0 } });
+      }
       if (url.endsWith("/archive/run")) return respond({ ok: true, movedCount: 1, failedCount: 0, failedSummary: [] });
       if (url.endsWith("/archive/restore")) return respond({ ok: true, restoredCount: 1, failed: [] });
       if (url.endsWith("/archive/sync-cache")) return respond({ ok: true, detachedFromSidebar: 1, removedFromOfficialArchive: 0, movedCount: 0 });
@@ -571,7 +687,14 @@ test("client #6: cold archive, restore, and sync-cache trigger ctx.sessions.refr
     // Mount and run initial effects
     render();
     effects.forEach((fn) => fn());
-    return { render, flush, clickButton, textOf, fetchCalls };
+    const toggleSubagents = (checked) => {
+      function find(node) {
+        if (node?.type === "label" && textOf(node).includes("包含子代理会话")) return node.children[0];
+        return node?.children?.map(find).find(Boolean);
+      }
+      find(render()).props.onChange({ target: { checked } });
+    };
+    return { render, flush, clickButton, textOf, fetchCalls, toggleSubagents };
   }
 
   // 1. Positive path: sessions.refresh() is called after archive/run, archive/restore, and archive/sync-cache
@@ -600,4 +723,41 @@ test("client #6: cold archive, restore, and sync-cache trigger ctx.sessions.refr
   await uiFallback.clickButton("还原");
   const msgText = uiFallback.textOf(uiFallback.render());
   assert.ok(msgText.includes("软刷新前端界面"), "fallback receipt must guide user to soft-reload when sessions.refresh() fails");
+
+  const many = Array.from({ length: 260 }, (_, i) => ({
+    workspace: "ws", sessionId: "id-" + i, title: "Item-" + i, ageDays: 60, mb: 1,
+    isSubagent: i === 3, bytes: 1048576, mtimeMs: 10000
+  }));
+  const paged = mountClient({ previewItems: many });
+  await paged.flush();
+  await paged.clickButton("冷归档库");
+  await paged.clickButton("预览归档清单");
+  const visible = () => paged.textOf(paged.render());
+  assert.match(visible(), /已选 49 \/ 共 260 条（本页 49，其他页 0）/);
+  assert.doesNotMatch(visible(), /Item-259/);
+  await paged.clickButton("全选所有页");
+  assert.match(visible(), /本页 50，其他页 210/);
+  await paged.clickButton("取消全选");
+  for (let i = 0; i < 5; i++) await paged.clickButton("下一页");
+  assert.match(visible(), /Item-259/);
+  await paged.clickButton("全选本页");
+  await paged.clickButton("上一页");
+  assert.match(visible(), /本页 0，其他页 10/);
+  await paged.clickButton("确认归档已选");
+  const sent = paged.fetchCalls.find(c => c.url.endsWith("/archive/run")).body.items;
+  assert.deepEqual(sent, many.slice(250).map(({ workspace, sessionId, mtimeMs, bytes }) => ({ workspace, sessionId, mtimeMs, bytes })));
+
+  let release;
+  const pending = new Promise(resolve => { release = resolve; });
+  const race = mountClient({ delayedPreview: include => include ? pending :
+    { ok: true, items: [many[0]], selectedCount: 1 } });
+  await race.flush();
+  await race.clickButton("冷归档库");
+  race.toggleSubagents(true);
+  race.toggleSubagents(false);
+  await race.flush();
+  release({ ok: true, items: [many[0], many[3]], selectedCount: 2 });
+  await race.flush();
+  assert.match(race.textOf(race.render()), /已选 1 \/ 共 1 条/);
+  assert.doesNotMatch(race.textOf(race.render()), /Item-3/);
 });

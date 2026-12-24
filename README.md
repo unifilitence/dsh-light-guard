@@ -1,10 +1,8 @@
 # dsh-light-guard（轻量护航）
 
-> **更名说明**：本插件原名 `dsh-light-guard`，为避免与 DSH 插件市场中已有的同名第三方仓库冲突，自 `v0.6.1` 起正式更名为 **`dsh-light-guard`（轻量护航）**，功能与安全边界完全一致。
+**为 DeepSeek Harness 的长会话减负，支持零后台轮询、可逆会话冷归档与按需存储体检。**
 
-**让 DeepSeek Harness（DSH 0.2.x）在重度堆积场景下保持轻盈：零后台轮询的轻量护航、官方 API 可逆会话冷归档与按需存储体检插件。**
-
-*Zero-polling lightweight performance guard, reversible session cold-archiver with title search, and on-demand storage doctor for DeepSeek Harness (DSH 0.2.x).*
+*Zero-polling performance guard, reversible session cold archiving with title search, and on-demand storage diagnostics for DeepSeek Harness.*
 
 ---
 
@@ -47,7 +45,25 @@ dsh plugin --profile web add dsh-light-guard
 | **用了很久，侧边栏堆了几百上千条旧对话** | **海量历史档** | 侧重 **14 天+** 历史会话一键冷归档 + 标题离线搜索 + 温和流瘦身 + CSS 离屏 |
 | **装了十几个插件，不知道到底是谁把界面拖卡了** | **插件排查档** | 侧重存储小文件膨胀体检 + 插件前后性能对比快照（自动算 Δ） |
 
-### 实测效果（隔离 DSH `0.2.2`，打开同一条 23.5 MB 真实长会话）
+### v0.11.0 使用提示
+
+- **长会话**。默认「重度长会话」将首屏消息上限设为 100，激进模式上限为 40。首屏内容不够时可点「加载更早」。超长工具输出按文本块合计裁剪，保留非文本块。超长工具调用参数会显示标记过的 JSON 预览。要查看完整内容，先关闭「激进渲染裁剪」与「会话流瘦身」，再重新打开会话。折叠字符数不代表节省的内存或网络传输量。
+- **归档预览**。每页 50 条，首次只预选第一页的主会话。翻页保留已有选择，工作区勾选只影响当前页。「全选所有页」覆盖这次预览的全部候选，含已选择显示的子代理。默认单批最多 2,000 条。提交前核对其他页的选中数。筛选条件变动后需重新检查清单。
+- **归档保护**。最近 10 分钟有写入、与预览时的文件大小或修改时间不符、无法核实状态的会话会跳过。遇到 `preview-stale` 请重新预览。文件检查不能替代宿主写锁，请避开仍在运行的任务。使用 SQLite 会话存储时优先使用官方归档。
+
+### v0.11.0 隔离测试
+
+Windows、DSH `0.3.0-rc.5` Web、无头 Edge，窗口 1440 × 900。同一条合成会话共 1 轮 165 步，含 164 条约 65,000 字符的工具结果。每次新开页面，交替测试三组配置，各取 4 次中位数。计时从点击会话到末条文本出现在页面后再过一个动画帧。JS 堆在模拟滚动、请求垃圾回收后读取。
+
+| 指标 | 关闭流裁剪和 CSS | 默认重度长会话 | 重度长会话 + 激进裁剪 |
+|---|---:|---:|---:|
+| 打开耗时 | 688 ms | 431 ms | 242 ms |
+| 整页 DOM 元素 | 12,820 | 8,447 | 4,427 |
+| 前端 JS 堆 | 60.0 MiB | 48.9 MiB | 38.4 MiB |
+
+这些结果反映不同加载窗口和显示优化的合计影响。基线也加载了插件，测量仅覆盖打开历史会话。桌面端整机内存、模型生成速度和后台功耗需单独测量。
+
+### 历史实测（隔离 DSH `0.2.2`，打开同一条 23.5 MB 真实长会话）
 
 | 指标 | 纯 `0.2.2` 基线 | + `dsh-light-guard` (`heavy`) | 变化 |
 |---|---:|---:|---:|
@@ -64,7 +80,7 @@ dsh plugin --profile web add dsh-light-guard
 如果你好奇“电脑 CPU/内存明明还很空，为什么 DSH 界面却越来越涩”，通常不是硬件不够，而是以下 **三层原因叠加**：
 
 1. **历史会话堆积撑爆侧边栏（DOM 膨胀）**
-   - DSH 会把所有历史会话保存在 `$DSH_HOME/sessions/` 下；当会话积累到上千条时，侧边栏全量铺进 DOM 会撑出数万乃至十万级节点，打开侧栏或切换会话时样式重算和布局开销剧增。
+   - DSH `0.3.0-rc.5` 的侧栏分批展示会话。隔离测试中，单工作区 24 条和 504 条历史在默认折叠时都只显示 6 行（含新会话）。全部展开后，两种场景的整页 DOM 元素分别为 2,143 和 14,156。归档对大量展开的侧栏更有帮助。
 2. **单条超长会话的首帧与重排瓶颈**
    - 打开会话时前端默认一次拉取高达 `maxMessages: 500` 条历史；
    - 聊天列表按“轮次（turn）”切分虚拟滚动，但 Agent 干重活时单轮 turn 内可能塞进几百次工具调用和几 MB 输出，按 turn 虚拟化随之失效；
@@ -82,7 +98,7 @@ dsh plugin --profile web add dsh-light-guard
 
 | 根因层 | 我们的针对性做法 | 作用范围 |
 |---|---|---|
-| **侧边栏会话堆积** | **可逆会话冷热归档**：将超龄/超大历史会话移至 `$DSH_HOME/sessions-archive/`，并从 `session_projcache` 读取可读标题建立离线索引，随时可搜标题一键还原 | 侧边栏立减 80%–95% 节点，几乎不受 DSH 版本升级影响 |
+| **侧边栏会话堆积** | **可逆会话冷热归档**。将选中的历史会话移至 `$DSH_HOME/sessions-archive/`，从 `session_projcache` 读取标题建立离线索引，可搜索、翻页和单条还原 | 适用于文件型会话存储，收益与实际展开的会话数有关 |
 | **超长会话首帧与重排** | **UI 可调参流瘦身 + 纯 CSS 离屏跳过**：在 `SessionEventStream.follow/readPage` 入口收紧首页窗口、剥离超大 `tools` schema、截断超长工具输出显示；叠加 `content-visibility: auto` 跳过可视区外排版 | 仅优化前端显示，**不改落盘日志、不改模型上下文** |
 | **插件存储膨胀与未知卡顿** | **零轮询按需体检 + 前后对比快照**：仅在点开面板时只读扫描 `sessions/`、`storages/` 与大附件目录，标红异常并提供「打开目录」与前后快照 Δ 对比 | 让“谁在拖慢 DSH”一目了然，且平时零后台开销 |
 
@@ -121,10 +137,9 @@ dsh plugin --profile desktop remove dsh-light-guard
 
 本项目是一次完整的人机协作开源实践：
 - **人类作者**负责：发现真实卡顿痛点、定义产品定位与 4 套场景预设、把关安全红线与工程取舍（“做什么”与“刻意不做什么”）、以及真机验收。
-- **AI 协作者**：全程由 **Antigravity（Gemini 4 Neon）** 协作完成卡顿根因排查、隔离环境 A/B 压测、Host/Client 零依赖代码实现、单元测试编写、驾驶舱 UI 打磨与发布流程。
-- 所有核心功能均通过自动化单元测试（`npm test`）与隔离 DSH `0.2.2` 端到端实测验收，不靠“AI 盲写碰运气”。
+- **AI 协作者**。Antigravity（Gemini 4 Neon）参与前期开发与性能排查。Codex（GPT）参与 v0.11.0 的事件适配、归档保护、分页和隔离回归验证。
 
-*This plugin was built collaboratively with **Antigravity (Gemini 4 Neon)** — human-directed on problem framing, UX presets, safety boundaries, and live verification; AI-assisted on root-cause profiling, isolated A/B benchmarking, zero-dependency implementation, and test coverage.*
+*Human-directed development with assistance from Antigravity (Gemini 4 Neon) and Codex (GPT).*
 
 ---
 
