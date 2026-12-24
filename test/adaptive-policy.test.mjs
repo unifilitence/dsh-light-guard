@@ -71,7 +71,8 @@ function setupClient(config = {}, options = {}) {
       __ModuleLoader__: {
         load({ factory }) {
           loadedExports = factory((id) => {
-            if (id === "react") return { createElement: () => null, useState: (v) => [v, () => {}], useEffect: () => {} };
+            if (id === "react") return { createElement: (type, props, ...children) => ({ type, props, children: children.flat() }),
+              useState: (v) => [typeof v === "function" ? v() : v, () => {}], useEffect: () => {} };
             return { SessionEventStream };
           });
         }
@@ -219,7 +220,7 @@ test("adaptive two-stage slimming: light session untouched, heavy/extreme tighte
     }
   });
 
-  // 1. High cursor but light content -> stays light, zero trimming, next window relaxes to 120
+  // 1. High cursor but light content -> stays light, zero trimming
   const sLight = new env.SessionEventStream("s-light-high-cursor");
   const frames1 = [];
   for await (const f of sLight.follow({ maxMessages: 200 })) frames1.push(f);
@@ -227,9 +228,9 @@ test("adaptive two-stage slimming: light session untouched, heavy/extreme tighte
   assert.equal(frames1[0].page.records[1].event.data.message.content[0].text, "short output");
   assert.equal(env.snapshot().sessionLoadCache["s-light-high-cursor"].tier, "light");
 
-  // Reopen light session -> relaxes window to 120
+  // Reopen light session -> retain the configured cap
   for await (const _ of sLight.follow({ maxMessages: 200 })) {}
-  assert.equal(env.requests[1].req.maxMessages, 120, "cached light session does not tighten below 120");
+  assert.equal(env.requests[1].req.maxMessages, 100, "cached light session respects configured cap");
 
   // 2. Heavy tool-dense session -> classifies as heavy, trims to 16384, next open clamps to 60
   const sHeavy = new env.SessionEventStream("s-heavy");
@@ -313,6 +314,9 @@ test("per-session policy precedence, missing address fallback, full-once across 
   const fullOnceAction = menuItems[0].children.find((c) => c.id === "full-once");
   fullOnceAction.run();
   assert.equal(env.snapshot().oneTimeFullSessions.includes("s-ultra"), true);
+  const abandoned = sUltra.follow({ maxMessages: 250 });
+  await abandoned.return();
+  assert.deepEqual([...env.snapshot().oneTimeFullSessions], ["s-ultra"]);
 
   // Open s-ultra: consumes full-once, stays full on opened AND subsequent readPage
   const sUltraOnce = new env.SessionEventStream("s-ultra");
@@ -387,6 +391,58 @@ test("per-session policy precedence, missing address fallback, full-once across 
   });
   assert.doesNotThrow(() => disposeLegacy());
   assert.equal(forkDisposed, true);
+});
+
+test("cached light sessions respect both a low user cap and a smaller host request", async () => {
+  const env = setupClient({ streamGuardEnabled: true, adaptiveGuardEnabled: true, maxMessages: 19 }, {
+    follow() { return [{ type: "opened", cursor: 1, page: { records: [makeAssistantMsg("ok")] } }]; }
+  });
+  const stream = new env.SessionEventStream("small");
+  for (const maxMessages of [500, 500, 12]) {
+    for await (const _ of stream.follow({ maxMessages })) {}
+  }
+  await stream.readPage({ maxMessages: 500, beforeSeq: 4 }, 7);
+  assert.deepEqual(env.requests.map(r => r.req.maxMessages), [19, 19, 12, 19]);
+});
+
+test("advice uses the single main view, never the last background open or a stale click", async () => {
+  const env = setupClient({ streamGuardEnabled: true, adaptiveGuardEnabled: true }, {
+    follow(_req, stream) {
+      const record = stream.address.sessionId === "short" ? makeAssistantMsg("ok") : makeToolResult("a".repeat(150000));
+      return [{ type: "opened", cursor: 2, page: { records: [record] } }];
+    }
+  });
+  let panel;
+  let visible = ["short"];
+  const slots = {
+    inject(_name, fn) { fn(); },
+    register(def, component) { if (def.name === "settings.section") panel = component; }
+  };
+  const sessions = { list: { getSnapshot() {
+    if (visible === null) throw Error("session service unavailable");
+    return { byId: Object.fromEntries(["short", "long", "other"].map(id =>
+      [id, { id, retainedBy: { mainView: Number(visible.includes(id)) } }])) };
+  } } };
+  const dispose = env.loadedExports.apply({ get: name => ({ slots, sessions })[name] });
+  function action(node) {
+    if (node?.type === "button" && node.children.includes("对此会话启用极致流畅")) return node.props.onClick;
+    return node?.children?.map(action).find(Boolean);
+  }
+  for (const id of ["short", "long", "other"]) {
+    for await (const _ of new env.SessionEventStream(id).follow({ maxMessages: 500 })) {}
+  }
+  const writes = () => env.fetchCalls.filter(call => call.url.endsWith("/session-policy")).map(call => JSON.parse(call.init.body));
+  for (visible of [["short"], [], null, ["long", "other"]]) assert.equal(action(panel()), undefined);
+  visible = ["long"];
+  const stale = action(panel());
+  assert.equal(typeof stale, "function");
+  visible = ["other"];
+  stale();
+  assert.deepEqual(writes(), []);
+  visible = ["long"];
+  action(panel())();
+  assert.deepEqual(writes(), [{ sessionId: "long", mode: "ultra" }]);
+  dispose();
 });
 
 test("sessionLoadCache enforces LRU cap of 200 entries in localStorage only", async () => {

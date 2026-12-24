@@ -142,7 +142,7 @@ for (const sc of SCENARIOS) {
 // Regression invariants
 assert.equal(results.short.auto.tier, "light", "short session must stay light");
 assert.equal(results.short.auto.trimmedResults, 0, "short session must have zero trimming");
-assert.equal(results.short.auto.nextWindow, 120, "short session must not tighten below 120");
+assert.equal(results.short.auto.nextWindow, 100, "short session respects the configured cap");
 assert.ok(results.short.auto.firstOpenMs < 15, `short session overhead too high: ${results.short.auto.firstOpenMs}ms`);
 
 assert.equal(results["tool-dense"].auto.tier, "extreme", "tool-dense 1MB session must classify as extreme");
