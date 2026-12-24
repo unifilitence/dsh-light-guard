@@ -128,15 +128,37 @@ test("experimental repeat log folding collapses repetitive plain logs before tru
   assert.equal(crlfOut.includes("\r  ×"), false, "must never place CR before × count");
 });
 
-test("repeat log folding strictly skips JSON, indented source code, and markdown tables", async () => {
+test("repeat log folding strictly skips JSON, indented source code, Python calls, CSV, markdown tables, and non-terminal tools", async () => {
   const jsonPayload = JSON.stringify({ items: Array.from({ length: 120 }, () => ({ ok: true })) }, null, 2);
   const codePayload = "function demo() {\n" + "  const x = compute(1);\n".repeat(120) + "  return x;\n}\n";
+  const pythonPayload = "def generate():\n" + "    send_heartbeat()\n".repeat(140);
+  const csvPayload = "id,status,region\n" + "1001,ok,us-east\n".repeat(200);
   const tablePayload = "| col1 | col2 |\n|---|---|\n" + "| same | row |\n".repeat(200);
+  const readFileRepeat = {
+    type: "event",
+    event: {
+      type: "tool/result",
+      seq: 6,
+      data: { name: "read_file", message: { role: "tool", content: [{ type: "text", text: "Waiting for server...\n".repeat(200) }] } }
+    }
+  };
+  const bashRepeat = {
+    type: "event",
+    event: {
+      type: "tool/result",
+      seq: 7,
+      data: { name: "bash", message: { role: "tool", content: [{ type: "text", text: "Waiting for server...\n".repeat(200) }] } }
+    }
+  };
 
   const records = [
     makeToolResultBlocks([{ type: "text", text: jsonPayload }], 1),
     makeToolResultBlocks([{ type: "text", text: codePayload }], 2),
-    makeToolResultBlocks([{ type: "text", text: tablePayload }], 3)
+    makeToolResultBlocks([{ type: "text", text: pythonPayload }], 3),
+    makeToolResultBlocks([{ type: "text", text: csvPayload }], 4),
+    makeToolResultBlocks([{ type: "text", text: tablePayload }], 5),
+    readFileRepeat,
+    bashRepeat
   ];
 
   const env = setup({
@@ -145,7 +167,7 @@ test("repeat log folding strictly skips JSON, indented source code, and markdown
     maxToolResultChars: 500000,
     expRepeatLogFoldEnabled: true
   }, () => [
-    { type: "opened", cursor: 3, page: { records, hasMore: false } }
+    { type: "opened", cursor: 7, page: { records, hasMore: false } }
   ]);
   const s = new env.SessionEventStream("s-guard");
   const frames = [];
@@ -153,8 +175,12 @@ test("repeat log folding strictly skips JSON, indented source code, and markdown
 
   assert.equal(frames[0].page.records[0].event.data.message.content[0].text, jsonPayload);
   assert.equal(frames[0].page.records[1].event.data.message.content[0].text, codePayload);
-  assert.equal(frames[0].page.records[2].event.data.message.content[0].text, tablePayload);
-  assert.equal(env.snapshot().streamState.repeatLogsFolded, 0);
+  assert.equal(frames[0].page.records[2].event.data.message.content[0].text, pythonPayload);
+  assert.equal(frames[0].page.records[3].event.data.message.content[0].text, csvPayload);
+  assert.equal(frames[0].page.records[4].event.data.message.content[0].text, tablePayload);
+  assert.equal(frames[0].page.records[5].event.data.message.content[0].text, readFileRepeat.event.data.message.content[0].text);
+  assert.ok(frames[0].page.records[6].event.data.message.content[0].text.includes("Waiting for server...  × 200"));
+  assert.equal(env.snapshot().streamState.repeatLogsFolded, 1);
 });
 
 test("sessions load panel renders sessions tab via getSnapshot(), unsubscribes on leave, and never bulk-calls retainInfo", async () => {
@@ -255,4 +281,10 @@ test("sessions load panel renders sessions tab via getSnapshot(), unsubscribes o
   for (const fn of cleanups) fn();
   assert.equal(unsubscribeCalls, 1, "leaving sessions tab must unsubscribe cleanly");
   dispose();
+});
+
+test("official cache tuning guide uses cordis.patch.yml with valid - id: ui-workspace YAML", async () => {
+  assert.match(clientSource, /cordis\.patch\.yml/);
+  assert.match(clientSource, /- id: ui-workspace\\n  config:\\n    recentViewLimit: 3/);
+  assert.doesNotMatch(clientSource, /@deepseek-ai\/dsh-client-ui-workspace:\\n  recentViewLimit/);
 });
