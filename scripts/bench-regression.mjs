@@ -1,5 +1,5 @@
 /**
- * Four-scenario performance regression benchmark for dsh-light-guard v0.13.0+.
+ * Seven-scenario performance regression benchmark for dsh-light-guard v0.14.0+.
  *
  * Scenarios:
  *   1. short         — 6 lightweight turns (verifies near-zero overhead & zero trimming)
@@ -74,6 +74,39 @@ const SCENARIOS = [
     label: "工具密集 (40条×25KB)",
     cursor: 400,
     records: Array.from({ length: 40 }, (_, i) => makeTool("T".repeat(25000), 360 + i))
+  },
+  {
+    name: "tail-error",
+    label: "尾部编译报错 (80KB)",
+    cursor: 20,
+    records: [
+      makeTool(
+        "npm run build\n" + "Compiling module...\n".repeat(4000) + "\nERROR: Build failed\nsrc/app.ts:42: TypeError\n",
+        20
+      )
+    ]
+  },
+  {
+    name: "repeat-log",
+    label: "万行重复日志 (220KB)",
+    cursor: 25,
+    records: [
+      makeTool(
+        "Starting watcher...\n" + "Waiting for server...\n".repeat(10000) + "Ready on http://localhost:3000\n",
+        25
+      )
+    ]
+  },
+  {
+    name: "code-guard",
+    label: "代码防误折叠 (25KB)",
+    cursor: 30,
+    records: [
+      makeTool(
+        "function build() {\n" + "  const item = processValue(42);\n".repeat(700) + "  return item;\n}\n",
+        30
+      )
+    ]
   }
 ];
 
@@ -81,7 +114,8 @@ const MODES = [
   { key: "off", label: "关闭优化", cfg: { streamGuardEnabled: false, adaptiveGuardEnabled: false } },
   { key: "static", label: "固定默认", cfg: { streamGuardEnabled: true, adaptiveGuardEnabled: false, maxMessages: 100, maxToolResultChars: 49152 } },
   { key: "auto", label: "智能优化", cfg: { streamGuardEnabled: true, adaptiveGuardEnabled: true, maxMessages: 100, maxToolResultChars: 49152 } },
-  { key: "ultra", label: "极致流畅", cfg: { streamGuardEnabled: true, expUltraLeanEnabled: true, maxMessages: 100 } }
+  { key: "ultra", label: "极致流畅", cfg: { streamGuardEnabled: true, expUltraLeanEnabled: true, maxMessages: 100 } },
+  { key: "ultraRepeat", label: "极致+重复折叠", cfg: { streamGuardEnabled: true, expUltraLeanEnabled: true, expRepeatLogFoldEnabled: true, maxMessages: 100 } }
 ];
 
 async function runCase(scenario, mode) {
@@ -120,7 +154,9 @@ async function runCase(scenario, mode) {
     nextWindow,
     rawChars: measureRecordsChars(scenario.records),
     keptChars: measureRecordsChars(openedPage.records),
+    firstText: openedPage.records[0]?.event?.data?.message?.content?.[0]?.text || "",
     trimmedResults: snap.streamState.lastSession?.resultsTrimmed || 0,
+    repeatLogsFolded: snap.streamState.repeatLogsFolded || 0,
     tier: snap.streamState.lastSession?.tier || "-"
   };
 }
@@ -150,4 +186,11 @@ assert.equal(results["tool-dense"].auto.nextWindow, 40, "tool-dense session must
 assert.ok(results["tool-dense"].auto.keptChars < results["tool-dense"].static.keptChars * 0.25,
   "adaptive mode must trim tool-dense session substantially more than static 48KB cap");
 
-console.log("\n✅ All 4-scenario regression invariants passed.");
+// v0.14.0 invariants: tail error preservation, repeat log folding, code guard
+assert.ok(results["tail-error"].ultra.firstText.includes("ERROR: Build failed"), "head-tail elision must keep tail build error");
+assert.ok(results["tail-error"].ultra.firstText.includes("npm run build"), "head-tail elision must keep command head");
+assert.ok(results["repeat-log"].ultraRepeat.firstText.includes("Waiting for server...  × 10000"), "repeat log folding must collapse 10k identical lines");
+assert.equal(results["repeat-log"].ultraRepeat.trimmedResults, 0, "collapsed repeat log must fit under budget without truncation");
+assert.equal(results["code-guard"].ultraRepeat.repeatLogsFolded, 0, "indented source code must never trigger repeat log folding");
+
+console.log("\n✅ All 7-scenario regression invariants passed.");

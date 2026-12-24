@@ -237,7 +237,7 @@ test("adaptive two-stage slimming: light session untouched, heavy/extreme tighte
   const frames2 = [];
   for await (const f of sHeavy.follow({ maxMessages: 200 })) frames2.push(f);
   const trimmedText = frames2[0].page.records[0].event.data.message.content[0].text;
-  assert.match(trimmedText, /^x{16384}\n.*已折叠 3616 字符/);
+  assert.match(trimmedText, /^x{4096}\n.*已折叠 3616 字符.*x{12288}$/s);
   assert.equal(env.snapshot().sessionLoadCache["s-heavy"].tier, "heavy");
 
   // Reopen heavy session -> clamps request to 60
@@ -280,7 +280,7 @@ test("per-session policy precedence, missing address fallback, full-once across 
   const ultraFrames = [];
   for await (const f of sUltra.follow({ maxMessages: 300 })) ultraFrames.push(f);
   assert.equal(env.requests[1].req.maxMessages, 40);
-  assert.match(ultraFrames[0].page.records[0].event.data.message.content[0].text, /^z{4096}\n.*已折叠 15904 字符/);
+  assert.match(ultraFrames[0].page.records[0].event.data.message.content[0].text, /^z{1024}\n.*已折叠 15904 字符.*z{3072}$/s);
 
   // 3. Missing address.sessionId falls back safely without writing empty cache key
   const sAnon = new env.SessionEventStream(undefined);
@@ -332,7 +332,7 @@ test("per-session policy precedence, missing address fallback, full-once across 
   const sUltraAgain = new env.SessionEventStream("s-ultra");
   const againFrames = [];
   for await (const f of sUltraAgain.follow({ maxMessages: 250 })) againFrames.push(f);
-  assert.match(againFrames[0].page.records[0].event.data.message.content[0].text, /^z{4096}\n/);
+  assert.match(againFrames[0].page.records[0].event.data.message.content[0].text, /^z{1024}\n.*z{3072}$/s);
 
   // 5. Live entry reflects policy switched mid-stream via menu callback
   const livePolicies = {};
@@ -377,7 +377,7 @@ test("per-session policy precedence, missing address fallback, full-once across 
   // Next live entry on the same open stream must immediately apply ultra (4096)
   const secondFrame = await liveIter.next();
   assert.equal(secondFrame.value.type, "entry");
-  assert.match(secondFrame.value.entry.event.data.message.content[0].text, /^z{4096}\n.*已折叠 15904 字符/);
+  assert.match(secondFrame.value.entry.event.data.message.content[0].text, /^z{1024}\n.*已折叠 15904 字符.*z{3072}$/s);
   disposeLive();
 
   disposePlugin();

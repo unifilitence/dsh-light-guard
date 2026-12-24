@@ -1,0 +1,258 @@
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import test from "node:test";
+import vm from "node:vm";
+
+const clientSource = await readFile(new URL("../lib/client.js", import.meta.url), "utf8");
+
+function makeToolResultBlocks(blocks, seq = 1) {
+  return {
+    type: "event",
+    event: {
+      type: "tool/result",
+      seq,
+      data: { message: { role: "tool", content: blocks } }
+    }
+  };
+}
+
+function setup(config = {}, followFn) {
+  const store = new Map([["dsh.lightGuard.config.v1", JSON.stringify(config)]]);
+  let loadedExports = null;
+  class SessionEventStream {
+    constructor(sessionId) { this.address = { sessionId }; }
+    async *follow(req) {
+      const frames = followFn(req, this);
+      for (const f of frames) yield f;
+    }
+  }
+  const sandbox = {
+    window: {
+      __ModuleLoader__: {
+        load({ factory }) {
+          loadedExports = factory((id) => {
+            if (id === "react") {
+              return {
+                createElement: (type, props, ...children) => ({ type, props, children }),
+                useState: (init) => [typeof init === "function" ? init() : init, () => {}],
+                useEffect: () => {}
+              };
+            }
+            return { SessionEventStream };
+          });
+        }
+      },
+      dispatchEvent: () => {}
+    },
+    localStorage: {
+      getItem: (k) => (store.has(k) ? store.get(k) : null),
+      setItem: (k, v) => { store.set(k, String(v)); }
+    },
+    fetch: async () => ({ status: 200, json: async () => ({ ok: true, value: config, rules: [] }) })
+  };
+  vm.runInNewContext(clientSource, sandbox);
+  return {
+    SessionEventStream,
+    loadedExports,
+    snapshot: () => sandbox.__DSH_PERF_GUARD_SNAPSHOT__()
+  };
+}
+
+test("head-tail elision preserves tail build errors across single and multi-block v4 results while keeping media", async () => {
+  const header = "npm run build\nStarting compiler...\n";
+  const middle = "Compiling module...\n".repeat(1200);
+  const tailErr = "\nERROR: Build failed\nsrc/main.ts:138: TypeError: Cannot read properties of undefined\n";
+  const media = { type: "image", url: "data:image/png;base64,AAA" };
+  const record = makeToolResultBlocks([
+    { type: "text", text: header + middle },
+    media,
+    { type: "text", text: tailErr }
+  ], 10);
+
+  const env = setup({ streamGuardEnabled: true, expUltraLeanEnabled: true }, () => [
+    { type: "opened", cursor: 10, page: { records: [record], hasMore: false } }
+  ]);
+  const s = new env.SessionEventStream("s-build");
+  const frames = [];
+  for await (const f of s.follow({ maxMessages: 100 })) frames.push(f);
+
+  const outBlocks = frames[0].page.records[0].event.data.message.content;
+  assert.equal(outBlocks[1], media, "non-text media block must stay intact");
+  assert.ok(outBlocks[0].text.startsWith("npm run build\nStarting compiler..."), "head 25% must preserve start");
+  assert.match(outBlocks[0].text, /已折叠 \d+ 字符（仅影响前端显示，保留开头 25% 与结尾 75%）/);
+  assert.ok(outBlocks[2].text.includes("ERROR: Build failed"), "tail 75% must preserve build failure");
+  assert.ok(outBlocks[2].text.includes("src/main.ts:138: TypeError"), "tail 75% must preserve stack location");
+});
+
+test("experimental repeat log folding collapses repetitive plain logs before truncation and stays off by default", async () => {
+  const log = "Booting dev server...\n" + "Waiting for server...\n".repeat(600) + "Server ready on :3000\n";
+  const record = makeToolResultBlocks([{ type: "text", text: log }], 1);
+
+  // 1. Default OFF: no repeat folding
+  const envOff = setup({ streamGuardEnabled: true, adaptiveGuardEnabled: false, maxToolResultChars: 50000 }, () => [
+    { type: "opened", cursor: 1, page: { records: [record], hasMore: false } }
+  ]);
+  const sOff = new envOff.SessionEventStream("s-off");
+  const fOff = [];
+  for await (const f of sOff.follow({ maxMessages: 100 })) fOff.push(f);
+  assert.equal(fOff[0].page.records[0].event.data.message.content[0].text, log);
+  assert.equal(envOff.snapshot().streamState.repeatLogsFolded, 0);
+
+  // 2. Experimental ON: collapses 600 repeated lines into one line, avoiding head-tail truncation altogether
+  const envOn = setup({
+    streamGuardEnabled: true,
+    expUltraLeanEnabled: true,
+    expRepeatLogFoldEnabled: true
+  }, () => [
+    { type: "opened", cursor: 1, page: { records: [record], hasMore: false } }
+  ]);
+  const sOn = new envOn.SessionEventStream("s-on");
+  const fOn = [];
+  for await (const f of sOn.follow({ maxMessages: 100 })) fOn.push(f);
+  const foldedText = fOn[0].page.records[0].event.data.message.content[0].text;
+  assert.ok(foldedText.includes("Waiting for server...  × 600"));
+  assert.ok(foldedText.includes("Server ready on :3000"));
+  assert.doesNotMatch(foldedText, /已折叠 \d+ 字符/, "folded log fits under 4096 budget without truncation");
+  assert.equal(envOn.snapshot().streamState.repeatLogsFolded, 1);
+
+  // 3. Windows CRLF log must strip trailing \r before appending "  × N"
+  const crlfLog = "Boot\r\n" + "Polling...\r\n".repeat(300) + "Done\r\n";
+  const envCrlf = setup({ streamGuardEnabled: true, expUltraLeanEnabled: true, expRepeatLogFoldEnabled: true }, () => [
+    { type: "opened", cursor: 2, page: { records: [makeToolResultBlocks([{ type: "text", text: crlfLog }], 2)], hasMore: false } }
+  ]);
+  const sCrlf = new envCrlf.SessionEventStream("s-crlf");
+  const fCrlf = [];
+  for await (const f of sCrlf.follow({ maxMessages: 100 })) fCrlf.push(f);
+  const crlfOut = fCrlf[0].page.records[0].event.data.message.content[0].text;
+  assert.ok(crlfOut.includes("Polling...  × 300"), "CRLF lines must fold cleanly without embedded CR");
+  assert.equal(crlfOut.includes("\r  ×"), false, "must never place CR before × count");
+});
+
+test("repeat log folding strictly skips JSON, indented source code, and markdown tables", async () => {
+  const jsonPayload = JSON.stringify({ items: Array.from({ length: 120 }, () => ({ ok: true })) }, null, 2);
+  const codePayload = "function demo() {\n" + "  const x = compute(1);\n".repeat(120) + "  return x;\n}\n";
+  const tablePayload = "| col1 | col2 |\n|---|---|\n" + "| same | row |\n".repeat(200);
+
+  const records = [
+    makeToolResultBlocks([{ type: "text", text: jsonPayload }], 1),
+    makeToolResultBlocks([{ type: "text", text: codePayload }], 2),
+    makeToolResultBlocks([{ type: "text", text: tablePayload }], 3)
+  ];
+
+  const env = setup({
+    streamGuardEnabled: true,
+    adaptiveGuardEnabled: false,
+    maxToolResultChars: 500000,
+    expRepeatLogFoldEnabled: true
+  }, () => [
+    { type: "opened", cursor: 3, page: { records, hasMore: false } }
+  ]);
+  const s = new env.SessionEventStream("s-guard");
+  const frames = [];
+  for await (const f of s.follow({ maxMessages: 100 })) frames.push(f);
+
+  assert.equal(frames[0].page.records[0].event.data.message.content[0].text, jsonPayload);
+  assert.equal(frames[0].page.records[1].event.data.message.content[0].text, codePayload);
+  assert.equal(frames[0].page.records[2].event.data.message.content[0].text, tablePayload);
+  assert.equal(env.snapshot().streamState.repeatLogsFolded, 0);
+});
+
+test("sessions load panel renders sessions tab via getSnapshot(), unsubscribes on leave, and never bulk-calls retainInfo", async () => {
+  let retainInfoCalls = 0;
+  let listSnapCalls = 0;
+  let subscribeCalls = 0;
+  let unsubscribeCalls = 0;
+  let capturedPanel = null;
+  const cleanups = [];
+
+  const byId = {};
+  for (let i = 0; i < 50; i++) {
+    byId[`sess-${i}`] = {
+      id: `sess-${i}`,
+      displayTitle: `Session ${i}`,
+      running: i === 0,
+      retainedBy: i < 5 ? { recentViews: 1 } : {},
+      updatedAt: Date.now() - i * 1000
+    };
+  }
+
+  const store = new Map([["dsh.lightGuard.config.v1", JSON.stringify({ streamGuardEnabled: true })]]);
+  let loadedExports = null;
+  class SessionEventStream {}
+  let stateIndex = 0;
+  const sandbox = {
+    window: {
+      __ModuleLoader__: {
+        load({ factory }) {
+          loadedExports = factory((id) => {
+            if (id === "react") {
+              return {
+                createElement: (type, props, ...children) => ({ type, props, children }),
+                useState: (init) => {
+                  const idx = stateIndex++;
+                  // First useState in SettingsPanel is activeTab -> force "sessions" to execute the full tab render
+                  const val = idx === 0 ? "sessions" : (typeof init === "function" ? init() : init);
+                  return [val, () => {}];
+                },
+                useEffect: (fn) => {
+                  const cleanup = fn();
+                  if (typeof cleanup === "function") cleanups.push(cleanup);
+                }
+              };
+            }
+            return { SessionEventStream };
+          });
+        }
+      },
+      addEventListener: () => {},
+      removeEventListener: () => {},
+      dispatchEvent: () => {}
+    },
+    localStorage: {
+      getItem: (k) => (store.has(k) ? store.get(k) : null),
+      setItem: (k, v) => { store.set(k, String(v)); }
+    },
+    fetch: async () => ({ status: 200, json: async () => ({ ok: true, value: { streamGuardEnabled: true }, rules: [] }) })
+  };
+  vm.runInNewContext(clientSource, sandbox);
+
+  const dispose = loadedExports.apply({
+    get(name) {
+      if (name === "sessions") {
+        return {
+          list: {
+            getSnapshot() { listSnapCalls++; return { ids: Object.keys(byId), byId }; },
+            subscribe() { subscribeCalls++; return () => { unsubscribeCalls++; }; }
+          },
+          retainInfo() {
+            retainInfoCalls++;
+            return { getSnapshot: () => ({ referenceCount: 1, connectionCount: 1, retainedBy: { recentViews: 1 } }) };
+          }
+        };
+      }
+      if (name === "slots") {
+        return {
+          inject(_name, cb) { cb(); return () => {}; },
+          register(def, comp) {
+            if (def.name === "settings.section") capturedPanel = comp;
+            return () => {};
+          }
+        };
+      }
+      return undefined;
+    },
+    inject: () => () => {}
+  });
+
+  assert.equal(typeof capturedPanel, "function");
+  const tree = capturedPanel();
+  assert.ok(tree, "sessions tab must render cleanly");
+  assert.ok(listSnapCalls >= 1, "panel must read sessions.list.getSnapshot()");
+  assert.equal(subscribeCalls, 1, "sessions tab effect must subscribe to sessions.list");
+  assert.equal(retainInfoCalls, 0, "rendering 50-session leaderboard must NEVER bulk-call retainInfo(id)");
+
+  // Simulate leaving the sessions tab / unmounting panel
+  for (const fn of cleanups) fn();
+  assert.equal(unsubscribeCalls, 1, "leaving sessions tab must unsubscribe cleanly");
+  dispose();
+});

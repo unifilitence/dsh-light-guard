@@ -88,8 +88,11 @@ test("readPage: legacy fields, ultra caps, zero limits and disabled mode", async
   const ultra = setup(raw, { expUltraLeanEnabled: true });
   const page = await ultra.stream.readPage(req);
   assert.equal(ultra.requests[0].maxMessages, 40);
-  assert.equal(page.records[0].output.indexOf("\n"), 4096);
-  assert.equal(page.records[1].event.data.message.content[0].text.indexOf("\n"), 4096);
+  // Head 25% (1024) + fold notice + tail 75% (3072) = 4096 kept chars
+  assert.equal(page.records[0].output.indexOf("\n"), 1024);
+  assert.match(page.records[0].output, /^x{1024}\n.*已折叠 904 字符.*x{3072}$/s);
+  assert.equal(page.records[1].event.data.message.content[0].text.indexOf("\n"), 1024);
+  assert.match(page.records[1].event.data.message.content[0].text, /^x{1024}\n.*已折叠 904 字符.*x{3072}$/s);
   assert.equal(ultra.stats().trimmedChars, 1808);
   const zero = setup(raw, { maxToolResultChars: 0 });
   assert.equal(await zero.stream.readPage(req), zero.page);
