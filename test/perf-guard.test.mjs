@@ -274,7 +274,7 @@ test("archive routes serialize run, sync and restore across tabs without blockin
   assert.equal((await stat(path.join(home, "sessions", workspace, sessionId))).isDirectory(), true);
 });
 
-test("host routes: registerRoutes binds and disposes all 11 endpoints cleanly", async () => {
+test("host routes: registerRoutes binds and disposes all 12 endpoints cleanly", async () => {
   const home = await makeTempHome();
   try {
     const routes = new Map();
@@ -287,7 +287,7 @@ test("host routes: registerRoutes binds and disposes all 11 endpoints cleanly", 
       }
     };
     const dispose = registerRoutes(fakeConn, () => home);
-    assert.equal(routes.size, 11);
+    assert.equal(routes.size, 12);
 
     const cfgRoute = routes.get("/api/dsh-light-guard/config");
     const r1 = await cfgRoute.fetch(new Request("http://127.0.0.1/api/dsh-light-guard/config", { method: "GET" }));
@@ -413,7 +413,7 @@ test("resolveDshHome: env, baseDir, ~/.dsh fallback, and empty-home guards", asy
   }
 });
 
-test("apply(ctx): registers all 11 routes under strict Cordis Proxy without throwing on un-injected baseDir", async () => {
+test("apply(ctx): registers all 12 routes under strict Cordis Proxy without throwing on un-injected baseDir", async () => {
   const routes = new Map();
   const fakeConnection = {
     fetch: {
@@ -448,7 +448,7 @@ test("apply(ctx): registers all 11 routes under strict Cordis Proxy without thro
 
   assert.doesNotThrow(() => apply(ctx));
   assert.equal(warnings.length, 0, `unexpected warnings: ${warnings.join("; ")}`);
-  assert.equal(routes.size, 11, "all 11 host routes must register under strict Cordis Proxy");
+  assert.equal(routes.size, 12, "all 12 host routes must register under strict Cordis Proxy");
 });
 
 test("manifest: package.json supports DSH 0.3.0-rc.1, Cordis 4.2.x, and matches client VERSION", async () => {

@@ -1,6 +1,6 @@
 {
   "name": "dsh-light-guard",
-  "version": "0.12.0",
+  "version": "0.13.0",
   "author": "unifilitence",
   "publishConfig": {
     "registry": "https://registry.npmjs.org/",
@@ -28,7 +28,8 @@
     "LICENSE"
   ],
   "scripts": {
-    "test": "node --test test/*.test.mjs"
+    "test": "node --test test/*.test.mjs",
+    "bench": "node scripts/bench-regression.mjs"
   },
   "engines": {
     "node": ">=20",
