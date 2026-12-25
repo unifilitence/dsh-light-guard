@@ -162,6 +162,27 @@ test("host /session-policy: exact validation, persistence, limit, and stale conf
     assert.equal(delRes.status, 200);
     assert.deepEqual((await delRes.json()).policies, {});
 
+    // Window A previewed an inherited session. Window B saves its own
+    // preference first. The stale batch must not overwrite that preference.
+    const setPolicy = async (sessionId, mode) => {
+      const res = await policyRoute.fetch(new Request("http://127.0.0.1/api/dsh-light-guard/session-policy", {
+        method: "POST", body: JSON.stringify({ sessionId, mode })
+      }));
+      assert.equal(res.status, 200);
+      return res.json();
+    };
+    for (const mode of ["full", "auto", "ultra"]) {
+      await setPolicy("sess-heavy", mode);
+      const skipped = await setPolicy("sess-heavy", "ultra-if-inherited");
+      assert.deepEqual(skipped, { ok: true, sessionId: "sess-heavy", mode, skipped: "explicit-policy",
+        policies: { "sess-heavy": mode } });
+      assert.deepEqual((await readConfig(home)).value.sessionPolicies, { "sess-heavy": mode });
+    }
+    await setPolicy("sess-heavy", "inherit");
+    assert.deepEqual(await setPolicy("sess-heavy", "ultra-if-inherited"), {
+      ok: true, sessionId: "sess-heavy", mode: "ultra", policies: { "sess-heavy": "ultra" }
+    });
+
     // Policy limit (500) enforcement: updating existing key succeeds; new key (including Object.prototype names like toString) fails
     const fullMap = {};
     for (let i = 0; i < MAX_SESSION_POLICIES; i++) fullMap[`s-${i}`] = "auto";

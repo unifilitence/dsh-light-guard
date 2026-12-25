@@ -34,7 +34,7 @@ function makeTool(text, seq) {
     event: {
       type: "tool/result",
       seq,
-      data: { message: { role: "tool", content: [{ type: "text", text }] } }
+      data: { name: "bash", message: { role: "tool", content: [{ type: "text", text }] } }
     }
   };
 }

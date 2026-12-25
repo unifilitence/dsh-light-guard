@@ -5,13 +5,13 @@ import vm from "node:vm";
 
 const clientSource = await readFile(new URL("../lib/client.js", import.meta.url), "utf8");
 
-function makeToolResultBlocks(blocks, seq = 1) {
+function makeToolResultBlocks(blocks, seq = 1, name = "bash") {
   return {
     type: "event",
     event: {
       type: "tool/result",
       seq,
-      data: { message: { role: "tool", content: blocks } }
+      data: { name, message: { role: "tool", content: blocks } }
     }
   };
 }
@@ -181,6 +181,47 @@ test("repeat log folding strictly skips JSON, indented source code, Python calls
   assert.equal(frames[0].page.records[5].event.data.message.content[0].text, readFileRepeat.event.data.message.content[0].text);
   assert.ok(frames[0].page.records[6].event.data.message.content[0].text.includes("Waiting for server...  × 200"));
   assert.equal(env.snapshot().streamState.repeatLogsFolded, 1);
+});
+
+test("two-column data, unknown tools and terminal-like prefixes stay intact", async () => {
+  const plain = "Waiting for server...\n".repeat(200);
+  const cases = [
+    ["bash", "name,status\n" + "alpha,passed\n".repeat(190)],
+    ["pwsh", "name\tstatus\n" + "alpha\tpassed\n".repeat(190)],
+    ["shell", plain.slice(0, 22).repeat(60) + "alpha,passed\n".repeat(190)],
+    ["show_file", plain], ["exec_query", plain], ["", plain], [null, plain]
+  ];
+  const records = cases.map(([name, text], i) => makeToolResultBlocks([{ type: "text", text }], i, name));
+  const env = setup({ streamGuardEnabled: true, adaptiveGuardEnabled: false, maxToolResultChars: 50000,
+    expRepeatLogFoldEnabled: true }, () => [{ type: "opened", cursor: 8, page: { records } }]);
+  for await (const frame of new env.SessionEventStream("data").follow({ maxMessages: 100 })) {
+    for (let i = 0; i < cases.length; i++) {
+      const result = frame.page.records[i].event.data.message.content[0].text;
+      if (i === 2) assert.ok(result.endsWith("alpha,passed\n".repeat(190)));
+      else assert.equal(result, cases[i][1]);
+    }
+  }
+  assert.equal(env.snapshot().streamState.repeatLogsFolded, 1);
+});
+
+test("v4 unnamed results match one terminal call in the same stream only", async () => {
+  const text = "Waiting for server...\n".repeat(200);
+  const call = { type: "event", event: { type: "tool/call", data: { name: "bash", callId: "id" } } };
+  const result = makeToolResultBlocks([{ type: "text", text }], 2, null);
+  result.event.data.message.toolCallId = "id";
+  const env = setup({ streamGuardEnabled: true, expRepeatLogFoldEnabled: true }, (_, stream) => [
+    { type: "opened", cursor: 1, page: { records: stream.address.sessionId === "A" ? [call] : [] } },
+    { type: "entry", entry: result }, { type: "entry", entry: result }
+  ]);
+  const a = new env.SessionEventStream("A").follow({ maxMessages: 100 });
+  const b = new env.SessionEventStream("B").follow({ maxMessages: 100 });
+  const nextText = async stream => (await stream.next()).value.entry.event.data.message.content[0].text;
+  await a.next();
+  await b.next();
+  assert.equal(await nextText(b), text);
+  assert.equal(await nextText(a), "Waiting for server...  × 200\n");
+  assert.equal(await nextText(a), text);
+  assert.equal(result.event.data.message.content[0].text, text);
 });
 
 test("sessions load panel renders sessions tab via getSnapshot(), unsubscribes on leave, and never bulk-calls retainInfo", async () => {
