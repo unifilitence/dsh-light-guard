@@ -703,7 +703,9 @@ test("client #6: cold archive, restore, and sync-cache trigger ctx.sessions.refr
     sessionsSvc: { refresh: async () => { refreshCount += 1; } }
   });
   await ui.flush();
+  assert.equal(ui.fetchCalls.filter(call => call.url.includes("/archive/list")).length, 0);
   await ui.clickButton("冷归档库");
+  assert.equal(ui.fetchCalls.filter(call => call.url.includes("/archive/list")).length, 1);
   await ui.clickButton("预览归档清单");
   await ui.clickButton("确认归档已选");
   assert.equal(refreshCount, 1, "archive/run must trigger sessions.refresh()");

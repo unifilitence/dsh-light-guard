@@ -8,6 +8,7 @@ const source = (await readFile(new URL("../lib/client.js", import.meta.url), "ut
     globalThis.rec = {
       start: startRecording, stop: stopRecording, clear: clearRecording, panel: observePanel,
       activity: recordActivity, context: contextAt, report: () => recordingReport(result),
+      sample: comparisonSample, reason: comparisonReason,
       get active() { return recording; }, get result() { return result; }
     };
     exports.name = PLUGIN_NAME;`);
@@ -266,6 +267,76 @@ test("recorder: no samples, deadline without delivery, queued callbacks and page
   h.exit();
   assert.equal(r.active, null);
   assert.equal(r.result, null);
+  h.clean();
+});
+
+test("comparison keeps only an adjacent numeric summary, skips incompatible runs and clears both", () => {
+  const h = harness(), r = h.rec;
+  r.start(30);
+  h.now(2000);
+  h.observers[0].send(frame(500));
+  r.stop();
+  const original = r.result;
+  check(r.start(30, false, true), "ready", "replace-cancelled");
+  assert.equal(r.result, original);
+  check(r.start(30, true, true), "recording", "started");
+  const a = r.active.baseline;
+  assert.equal(a.peak, 240);
+  assert.equal(a.blocked, 62);
+  assert.equal(a.elapsed, 2000);
+  assert.equal(a.marks, undefined);
+  assert.equal(a.scripts, undefined);
+  assert.doesNotMatch(JSON.stringify(a), /private|credential/);
+  h.now(4000);
+  h.observers[1].send(frame(2800, 110, 22));
+  r.stop();
+  const b = r.sample(r.result);
+  assert.equal(r.reason(a, b), "");
+  assert.doesNotMatch(r.report(), /240 ms|62 ms|viewKey|private/);
+  for (const [patch, expected] of [
+    [{ mode: task }, "采样方式不同"], [{ count: 0 }, "有一次未捕获前台样本"],
+    [{ hidden: 100 }, "含后台时段"], [{ uncertain: true }, "会话或记录信息不完整"],
+    [{ opens: 1 }, "历史加载或翻页次数不同，可能复用了缓存"],
+    [{ tools: 2 }, "实时工具结果数量不同"], [{ elapsed: 2700 }, "录制时长相差超过 10%"]
+  ]) assert.equal(r.reason(a, { ...b, ...patch }), expected);
+  h.view("second-session");
+  r.start(30, true, true);
+  h.now(6000);
+  h.observers[2].send(frame(4900));
+  r.stop();
+  assert.equal(r.result.baseline.peak, 110);
+  assert.equal(r.result.baseline.baseline, undefined);
+  assert.equal(r.reason(r.result.baseline, r.sample(r.result)), "主视图或切换顺序不同");
+  r.clear();
+  assert.equal(r.result, null);
+  h.clean();
+});
+
+test("matching switch sequences do not compare history waits for different views", () => {
+  const h = harness(), r = h.rec;
+  const load = { totalChars: 10, tier: "light", toolResultCount: 0 };
+  const stats = { resultsTrimmed: 0 };
+  r.start(30);
+  h.now(1000);
+  r.activity("open", secret, null, load, stats, 1500, 500);
+  h.view("two");
+  h.now(2000);
+  h.observers[0].send(frame(1300));
+  r.stop();
+  h.view(secret);
+  r.start(30, true, true);
+  h.view("two");
+  h.now(3000);
+  r.activity("open", "two", null, load, stats, 3500, 3400);
+  h.now(4000);
+  h.observers[1].send(frame(3300));
+  r.stop();
+  const a = r.result.baseline, b = r.sample(r.result);
+  assert.equal(a.wait, 1000);
+  assert.equal(b.wait, 100);
+  assert.equal(a.viewKey, b.viewKey);
+  assert.equal(r.reason(a, b), "工具或历史事件对应的主视图或顺序不同");
+  r.clear();
   h.clean();
 });
 
