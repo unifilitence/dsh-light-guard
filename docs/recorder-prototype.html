@@ -1,0 +1,147 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'none'">
+<title>轻量护航 · 卡顿记录器设计预览</title>
+<style>
+:root{color-scheme:light;--bg:#f1f4f8;--card:#fff;--ink:#18243a;--muted:#526278;--line:#dae2ec;--blue:#2156d4;--bluebg:#eef4ff;--bar:#92b3f7;--teal:#087b71;--green:#e0f6ef;--shadow:0 6px 26px #253d6310;--wash:#f7f9fc}
+@media(prefers-color-scheme:dark){:root{color-scheme:dark;--bg:#101722;--card:#182232;--ink:#edf3ff;--muted:#b0c0d5;--line:#324258;--blue:#91b8ff;--bluebg:#223857;--bar:#507abc;--teal:#71dec5;--green:#163c3a;--wash:#141e2d}}
+*{box-sizing:border-box}body{margin:0;font:14px/1.6 "Segoe UI","Microsoft YaHei",sans-serif;color:var(--ink);background:var(--bg);font-variant-numeric:tabular-nums}
+main{width:min(800px,95%);margin:24px auto 48px}h1,h2,h3,p{margin:0}h1{font-size:24px;letter-spacing:.02em}h2{font-size:16px}p,small,.small{color:var(--muted);font-size:13px}
+button,select{font:inherit;font-size:13px;cursor:pointer;color:var(--ink);padding:7px 12px;border:1px solid var(--line);border-radius:7px;background:var(--card);font-weight:500}
+button:hover,select:hover{border-color:var(--blue);color:var(--blue)}button:focus-visible,select:focus-visible,textarea:focus-visible{outline:3px solid var(--blue);outline-offset:3px}
+button:disabled,select:disabled{cursor:default;opacity:.5}button.primary{color:#fff;background:#245bdd;border-color:#245bdd}button.primary:hover{background:#1e4ab8}button.link{color:var(--blue);border:0;background:transparent;padding:5px}
+.row,.actions{display:flex;align-items:center;flex-wrap:wrap;gap:10px}.row{justify-content:space-between}.mast{margin:18px 0;font-weight:600;color:var(--muted)}.logo{display:inline-flex;align-items:center;gap:8px;color:var(--ink);font-size:16px}.logo svg{background:#245bdd;border-radius:8px;padding:4px}
+.lab{border-bottom:1px solid var(--line);padding:0 0 15px}.lab strong{font-size:13px;font-weight:600;color:var(--muted)}.lab select{margin-left:6px}
+section{background:var(--card);border:1px solid var(--line);border-radius:16px;box-shadow:var(--shadow);overflow:hidden}
+header,article,footer{padding:22px 26px}header{background:linear-gradient(116deg,var(--card),var(--bluebg))}header p{margin-top:6px}
+.badge{display:inline-block;font-size:12px;color:var(--teal);background:var(--green);padding:3px 9px;border-radius:20px;font-weight:600}
+#stats{display:grid;grid-template-columns:repeat(3,1fr);padding:17px 0;border-block:1px solid var(--line)}.metric{padding:0 25px;color:var(--muted);font-size:13px}.metric+.metric{border-left:1px solid var(--line)}.metric strong{display:block;font-size:27px;line-height:1.4;color:var(--ink);font-weight:600}.metric small{margin-left:5px;font-weight:500}
+.plot{margin:15px 0 0;display:flex;align-items:stretch;gap:0;height:136px;background:linear-gradient(to top,var(--line) 1px,transparent 1px);background-size:100% 33.333%;border-bottom:1px solid var(--line)}
+.plot button{position:relative;padding:0;border:0;flex:1;background:transparent;display:flex;align-items:flex-end;justify-content:center;border-radius:4px 4px 0 0;min-width:0}
+.plot i{width:66%;background:var(--bar);border-radius:3px 3px 0 0;display:block}.plot [aria-pressed=true] i,.plot button:hover i{background:var(--blue)}.plot [aria-pressed=true],.plot button:hover{background:var(--bluebg)}.plot .future{background:repeating-linear-gradient(-45deg,transparent,transparent 4px,var(--line) 5px,transparent 6px)}
+.ticks{font-size:11px;color:var(--muted);display:flex;justify-content:space-between;padding:5px 0}.caption{font-size:12px;line-height:1.6;color:var(--muted)}
+#detail{background:var(--wash);border:1px solid var(--line);border-radius:10px;padding:15px;margin:14px 0}#detail h3{font-size:14px}.event{display:flex;align-items:baseline;gap:12px;padding-top:8px;font-size:13px}.event time{color:var(--blue);font:600 12px ui-monospace,monospace;flex-shrink:0}.advice{padding-left:12px;border-left:3px solid var(--blue);margin-top:16px}.advice p{margin-top:4px}.advice strong{font-size:14px}
+footer{border-top:1px solid var(--line);padding-block:16px}.empty{padding:32px 8px;text-align:center}.empty h2{margin-bottom:6px}
+dialog{width:min(92%,510px);border-radius:15px;padding:22px;color:var(--ink);background:var(--card);border:1px solid var(--line)}dialog::backdrop{background:#0a173a66}textarea{width:100%;font:13px/1.8 ui-monospace,"Microsoft YaHei",monospace;padding:12px;color:var(--ink);background:var(--wash);border:1px solid var(--line);border-radius:8px;resize:vertical;margin:12px 0}#footnote{margin-top:12px;text-align:center}#copyStatus{margin:8px 0}
+[hidden]{display:none!important}@media(max-width:590px){main{margin-top:14px}article,header,footer{padding:16px}.metric{padding:0 9px;font-size:11px}.metric strong{font-size:21px}.metric small{font-size:11px}.plot{height:110px}.mast{font-size:12px}h1{font-size:20px}.lab select{margin-left:0}.row{gap:8px}}
+</style>
+<main>
+<div class="row lab"><div><strong>0.15.0 交互原型</strong><p>全部为示例数据 · 10 倍速演示 · 无实际采集</p></div>
+<label class="small">场景 <select id="scene"><option value="history">打开长会话</option><option value="tools">持续工具输出</option><option value="task">仅支持长任务</option><option value="quiet">没有捕获长帧</option><option value="unsupported">不支持采样</option></select></label></div>
+<div class="row mast"><span class="logo"><svg width="28" height="28" viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12h5l3-8 4 16 3-8h5" fill="none" stroke="white" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round"/></svg>轻量护航</span><span>设置　/　体检与快照</span></div>
+<section aria-label="卡顿记录器">
+<header><div class="row"><div class="actions"><h1>卡顿记录器</h1><span id="badge" class="badge" role="status"></span></div><div class="actions"><select id="duration" aria-label="下次录制时长"><option value="30">30 秒</option><option value="120">2 分钟</option></select><button class="primary" id="start">重新记录</button></div></div><p id="summary"></p></header>
+<div id="stats"></div>
+<article><div id="blank" class="empty"><h2 id="blankTitle"></h2><p id="blankText"></p></div>
+<div id="analysis"><div class="row"><h2 id="plotTitle"></h2><button class="link" id="peak">定位最慢时段</button></div>
+<div class="plot" id="bars" role="group" aria-label="按方向键选择时段"></div><div class="ticks" id="ticks"></div>
+<p class="caption" id="legend"></p><div id="detail" aria-live="polite"></div></div>
+<div class="advice" id="advice"><strong>下一步怎么验证</strong><p id="tip"></p></div></article>
+<footer class="row"><div><strong>仅保存在当前窗口</strong><p>刷新后清除。报告不含标题、路径或对话正文。</p></div><div class="actions"><button class="link" id="clear">清除</button><button id="preview">预览脱敏报告</button></div></footer>
+</section>
+<p id="footnote" class="caption">演示控制仅供评审。切换上方场景可查看不同结果。</p>
+</main>
+<dialog id="report" aria-labelledby="reportTitle"><h2 id="reportTitle">脱敏报告预览</h2><p>点击复制后只会写入下方文字。不会自动发送。</p><textarea id="text" aria-label="报告正文" readonly rows="11"></textarea><p id="copyStatus" role="status"></p><div class="row"><button id="close">返回</button><button class="primary" id="copy">复制报告</button></div></dialog>
+<dialog id="replace" aria-labelledby="replaceTitle"><h2 id="replaceTitle">重新记录并替换现有结果？</h2><p style="margin:8px 0 20px">需要保留旧报告时，请先返回预览并复制。</p><div class="row"><button id="cancel">取消</button><button class="primary" id="confirm">开始新记录</button></div></dialog>
+<script>
+'use strict';
+const $=id=>document.getElementById(id);
+const ui=(tag,str,cl)=>{const el=document.createElement(tag);if(str!==undefined)el.textContent=str;if(cl)el.className=cl;return el};
+const examples={
+ history:[[1.2,58,4],[3.6,77,14],[6.2,64,5],[8.5,95,12],[9.4,118,27],[10.2,72,9],[12.3,324,178],[12.8,133,26],[13.4,106,22],[15.7,66,5],[19.1,82,20],[21.1,59,2],[22.3,147,39],[23.2,75,6],[26.5,60,5],[28.6,69,8]],
+ tools:[[2.1,70,6],[4.3,64,10],[8.2,83,18],[13.7,91,19],[14.2,159,31],[15.1,112,15],[16.4,206,84],[16.8,95,19],[17.5,154,47],[18.1,133,40],[19.4,95,11],[21.2,67,5],[25.6,60,4]],
+ task:[[3.2,72],[5.5,102],[11.3,160],[18.1,123],[20.2,85],[24.1,70]],
+ quiet:[],unsupported:[]
+};
+const cues={history:[[11.6,'主视图切换'],[12.1,'主视图历史首帧返回 · 超重 · 约 66 万字符'],[12.7,'主视图收到 3 条工具结果'],[22.1,'向前翻页 · 轻量']],tools:[[15.8,'主视图收到 12 条工具结果'],[16.2,'主视图收到 16 条工具结果'],[16.9,'主视图收到 9 条工具结果']],task:[[11.1,'其他会话有工具结果到达']]};
+let mode='history',phase='ready',lengthSec=30,elapsed=30,selection=12,timer,started,stopped='到期',focusPeak=true;
+const stamp=s=>String(Math.floor(s/60)).padStart(2,'0')+':'+String(Math.floor(s%60)).padStart(2,'0');
+const label=()=>mode==='task'?'长任务':'长动画帧';
+function model(){
+ const width=lengthSec/30;
+ const events=examples[mode].map(([t,ms,b])=>[Math.floor(t)*width+t%1,ms,b]).filter(r=>r[0]+r[1]/1000<=elapsed);
+ // Keep nearby actions at their original offsets from the simulated peak.
+ const marks=(cues[mode]||[]).map(([t,v])=>{
+  const closest=examples[mode].reduce((a,b)=>Math.abs(a[0]-t)<Math.abs(b[0]-t)?a:b);
+  return [Math.floor(closest[0])*(width-1)+t,v];
+ }).filter(r=>r[0]<=elapsed);
+ const buckets=Array.from({length:30},()=>[]);for(const r of events)buckets[Math.floor(r[0]/width)].push(r);
+ for(const b of buckets)b.sort((a,b)=>b[1]-a[1]);
+ const sorted=events.slice().sort((a,b)=>b[1]-a[1]);
+ const max=sorted[0]?.[1]||0;
+ const sum=events.reduce((s,e)=>s+e[mode==='task'?1:2],0);
+ const peak=max?Math.floor(sorted[0][0]/width):0;
+ return {width,events,marks,buckets,sorted,max,sum,peak};
+}
+function pick(i,focus=false){focusPeak=false;selection=Math.min(29,Math.max(0,i));paint();if(focus)$('bars').children[selection].focus()}
+function paint(){
+ const live=phase==='recording',ready=phase==='ready',unsupported=phase==='unsupported',task=mode==='task',l=label();
+ const {width,events,marks,buckets,max,sum,peak}=model();
+ if(focusPeak)selection=peak;
+ $('badge').textContent=live?'记录中':ready?'已结束':unsupported?'不可用':'待开始';
+ $('start').textContent=live?'停止并查看':ready?'重新记录':'开始记录';
+ $('scene').disabled=$('duration').disabled=live;$('start').disabled=unsupported;
+ $('clear').disabled=$('preview').disabled=!ready;
+ $('summary').textContent=live?stamp(elapsed)+' / '+stamp(lengthSec)+'　可关闭设置，回到对话复现卡顿。':ready?'本次记录 '+stamp(elapsed)+' · '+l+'采样 · '+stopped+'结束':unsupported?'当前内核未提供长动画帧或长任务采样。':'点击开始后复现问题，记录将在所选时长后自动结束。';
+ $('stats').hidden=!(live||ready);$('stats').replaceChildren();
+ for(const [key,val,unit] of [[l,events.length,'次'],[task?'最长任务':'最长一帧',max||'—',max?'ms':''],[task?'任务累计时长':'累计阻塞时长',events.length?sum:'—',events.length?'ms':'']]){
+  const item=ui('div',key,'metric'),num=ui('strong',String(val));num.append(ui('small',unit));item.append(num);$('stats').append(item);
+ }
+ const has=events.length>0;$('analysis').hidden=!has;$('blank').hidden=has;
+ $('blankTitle').textContent=unsupported?'当前环境不支持卡顿采样':live?'等待可观测的事件':ready?'这段时间没有捕获'+l:'准备好后，回到刚才卡顿的操作';
+ $('blankText').textContent=unsupported?'仍可使用手动体检和性能快照。':live?'正在记录，尚未收到'+l+'。':ready?'这次记录无法解释卡顿原因。':'只观察当前窗口，不记录对话内容。';
+ $('advice').hidden=!ready;
+ $('tip').textContent='下次可选 2 分钟，单独复现一次滚动或切换会话。网络和模型等待可能不会触发这些指标。';
+ if(!has)return;
+ $('plotTitle').textContent='每'+(width===1?'秒':width+' 秒')+'最长'+(task?'任务':'帧')+'耗时';
+ $('ticks').replaceChildren();
+ for(let i=0;i<=5;i++)$('ticks').append(ui('span',stamp(lengthSec*i/5)));
+ buckets.forEach((b,i)=>{
+  let bar=$('bars').children[i];
+  if(!bar){
+   bar=ui('button');bar.append(ui('i'));
+   bar.onclick=()=>pick(i,true);bar.onkeydown=e=>{if(['ArrowLeft','ArrowRight'].includes(e.key)){e.preventDefault();pick(i+(e.key==='ArrowRight'?1:-1),true)}};
+   $('bars').append(bar);
+  }
+  const value=b[0]?.[1]||0,unrecorded=i*width>=elapsed;
+  const title=stamp(i*width)+'–'+stamp((i+1)*width)+' · '+(unrecorded?'未录制':value?value+' ms':'未捕获');
+  bar.title=title;bar.setAttribute('aria-label',title);bar.setAttribute('aria-pressed',String(i===selection));bar.tabIndex=i===selection?0:-1;
+  bar.classList.toggle('future',unrecorded);
+  bar.firstElementChild.style.height=value?value/max*92+'%':'0';
+ });
+ $('legend').textContent='最高柱 '+max+' ms · 点选或用方向键切换。空白表示未捕获，斜纹表示未录制。';
+ const block=$('detail'),s=buckets[selection],hit=s[0];block.replaceChildren();
+ block.append(ui('h3',stamp(selection*width)+' – '+stamp((selection+1)*width)+'　'+(hit?s.length+' 次'+l+'，最长 '+hit[1]+' ms':selection*width>=elapsed?'未录制':'未捕获'+l)));
+ const near=hit?marks.filter(r=>Math.abs(r[0]-hit[0])<=1).slice(0,3):[];
+ if(hit){
+  const display=[...near,[hit[0],l+' '+hit[1]+' ms'+(task?'':' · 其中阻塞 '+hit[2]+' ms')]].sort((a,b)=>a[0]-b[0]);
+  for(const [t,v] of display){const line=ui('div',undefined,'event');line.append(ui('time','+'+t.toFixed(1)+' s'),ui('span',v));block.append(line)}
+ }
+ const history=near.some(([,v])=>v.includes('历史首帧')),batch=near.filter(([,v])=>v.includes('主视图收到')).length>=2;
+ $('tip').textContent=history?'长帧出现在历史首帧返回附近。可用同一条会话分别试一次智能优化和极致流畅，确认两次都重新加载了历史，再比较耗时。':batch?'这段时间工具输出集中。保持策略不变，对比输出期间和结束后的滚动。时间接近还不能证明原因。':'该时段缺少足够的关联证据。可选另一个峰值，或单独复现一次滚动、打开历史或切换会话。';
+}
+function start(){
+ phase='recording';elapsed=0;started=performance.now();lengthSec=Number($('duration').value);focusPeak=true;paint();
+ timer=setInterval(()=>{elapsed=Math.min(lengthSec,(performance.now()-started)/100);if(elapsed>=lengthSec)finish('到期');else paint()},100);
+}
+function finish(why){clearInterval(timer);stopped=why;phase='ready';focusPeak=true;paint()}
+$('scene').onchange=()=>{mode=$('scene').value;phase=mode==='unsupported'?'unsupported':'ready';lengthSec=elapsed=30;stopped='到期';focusPeak=true;paint()};
+$('start').onclick=()=>{if(phase==='recording')finish('手动');else if(phase==='ready')$('replace').showModal();else start()};
+$('cancel').onclick=()=>$('replace').close();$('confirm').onclick=()=>{$('replace').close();start()};
+$('clear').onclick=()=>{elapsed=0;phase='idle';paint()};
+$('peak').onclick=()=>{focusPeak=true;paint()};
+$('preview').onclick=()=>{
+ const {sorted,events,sum,marks}=model();
+ const out=['轻量护航 0.15.0 · 脱敏报告示例（模拟数据）','当前窗口 · '+label()+' · '+elapsed.toFixed(1)+' 秒 · 后台 0 秒','结束方式 '+stopped+' · 无明细截断','捕获 '+events.length+' 次'];
+ if(events.length)out.push((mode==='task'?'任务累计时长 ':'累计阻塞时长 ')+sum+' ms');
+ for(const [t,v] of sorted.slice(0,3)){out.push('+'+t.toFixed(1)+' s　'+label()+' '+v+' ms');for(const [mt,ev] of marks.filter(([mt])=>Math.abs(mt-t)<=1).slice(0,3))out.push('  +'+mt.toFixed(1)+' s　'+ev.split(' · ')[0].replace(/收到 \d+ 条/,'收到'))}
+ if(!events.length)out.push('未捕获可用样本，无法判断原因。');
+ $('text').value=out.join('\n');$('copyStatus').textContent='';$('report').showModal();
+};
+$('close').onclick=()=>$('report').close();
+$('copy').onclick=async()=>{try{await navigator.clipboard.writeText($('text').value);$('copyStatus').textContent='已复制上方文本。'}catch{$('text').focus();$('text').select();$('copyStatus').textContent='无法访问剪贴板，已选中文本，请手动复制。'}};
+paint();
+</script>
+</html>
