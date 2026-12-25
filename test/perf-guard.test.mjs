@@ -41,7 +41,7 @@ test("config-store: sanitizeConfig clamps invariants and persists atomically", a
     assert.equal(clean.minMessages, 30, "minMessages must never exceed maxMessages");
     assert.equal(clean.expGpuLiteEnabled, true);
     assert.equal(clean.expUltraLeanEnabled, false);
-    assert.equal(clean.expStreamCoalesceMs, 500, "expStreamCoalesceMs must clamp to <= 500");
+    assert.equal(Object.hasOwn(clean, "expStreamCoalesceMs"), false, "ignore retired coalescing setting in old profiles");
 
     const light = applyPreset(clean, "light");
     assert.equal(light.preset, "light");

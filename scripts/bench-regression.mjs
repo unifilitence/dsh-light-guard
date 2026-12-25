@@ -168,13 +168,21 @@ console.log("|---|---|---|---|---|---|---|");
 for (const sc of SCENARIOS) {
   results[sc.name] = {};
   for (const mode of MODES) {
+    // Use the median of five independent first opens for the timed CI gate.
+    // Each run gets a new stream class and empty cache, including the first.
     const r = await runCase(sc, mode);
+    if (sc.name === "short" && mode.key === "auto") {
+      const times = [r.firstOpenMs];
+      for (let i = 1; i < 5; i++) times.push((await runCase(sc, mode)).firstOpenMs);
+      r.firstOpenMs = times.sort((a, b) => a - b)[2];
+    }
     results[sc.name][mode.key] = r;
     const ratio = r.rawChars > 0 ? Math.round((r.keptChars / r.rawChars) * 100) : 100;
     console.log(`| ${sc.label} | ${mode.label} | ${r.tier} | ${r.nextWindow} | ${r.firstOpenMs} ms | ${r.keptChars.toLocaleString()} / ${r.rawChars.toLocaleString()} (${ratio}%) | ${r.trimmedResults} |`);
   }
 }
 
+console.log("\n短会话智能档的首帧耗时取 5 次独立首开的中位数。");
 // Regression invariants
 assert.equal(results.short.auto.tier, "light", "short session must stay light");
 assert.equal(results.short.auto.trimmedResults, 0, "short session must have zero trimming");

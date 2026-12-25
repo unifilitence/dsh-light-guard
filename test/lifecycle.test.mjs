@@ -55,6 +55,23 @@ function setup(config = {}, defer = false, globals = {}) {
     reads: () => reads };
 }
 
+test("idle budget: one config read and no polling, frame loop or observer until requested", async () => {
+  const calls = [];
+  const h = setup({}, false, {
+    setInterval() { calls.push("interval"); },
+    setTimeout() { calls.push("timeout"); },
+    requestAnimationFrame() { calls.push("raf"); },
+    PerformanceObserver: class { constructor() { calls.push("observer"); } },
+    fetch: async (url, init) => {
+      calls.push(init.method + " " + url);
+      return { status: 200, json: async () => ({ ok: true, value: {} }) };
+    }
+  });
+  await new Promise(done => setImmediate(done));
+  h.dispose();
+  assert.deepEqual(calls, ["GET /api/dsh-light-guard/config"]);
+});
+
 test("total switch bypasses experimental and saved overrides without inspecting payloads or writing the load cache", async () => {
   const config = applyPreset({ expUltraLeanEnabled: true, sessionPolicies: { one: "ultra" } }, "light");
   assert.equal(config.streamGuardEnabled, false);
