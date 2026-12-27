@@ -451,13 +451,15 @@ test("apply(ctx): registers all 12 routes under strict Cordis Proxy without thro
   assert.equal(routes.size, 12, "all 12 host routes must register under strict Cordis Proxy");
 });
 
-test("manifest: package.json supports DSH 0.3.0-rc.1, Cordis 4.2.x, and matches client VERSION", async () => {
+test("manifest: package.json supports DSH 0.3.x / 0.4.x, Cordis 4.2.x / 4.3.x, and matches client VERSION", async () => {
   const pkg = JSON.parse(await readFile(new URL("../package.json", import.meta.url), "utf8"));
   const clientSrc = await readFile(new URL("../lib/client.js", import.meta.url), "utf8");
 
   assert.match(pkg.engines?.dsh || "", /0\.3\.0-alpha\.1/, "engines.dsh must cover 0.3.0 pre-releases");
-  assert.match(pkg.engines?.dsh || "", /<0\.4\.0-0/, "engines.dsh upper bound must allow 0.3.x");
-  assert.equal(pkg.peerDependencies?.["@deepseek-ai/cordis"], "^4.0.0", "cordis peerDependency must cover 4.0.x and 4.2.x");
+  assert.match(pkg.engines?.dsh || "", /<0\.4\.0-0/, "engines.dsh must preserve 0.3.x range");
+  assert.match(pkg.engines?.dsh || "", /0\.4\.0-alpha\.1/, "engines.dsh must cover 0.4.0 pre-releases");
+  assert.match(pkg.engines?.dsh || "", /<0\.5\.0-0/, "engines.dsh upper bound must allow 0.4.x");
+  assert.equal(pkg.peerDependencies?.["@deepseek-ai/cordis"], "^4.0.0", "cordis peerDependency must cover 4.0.x, 4.2.x, and 4.3.x");
 
   const verMatch = clientSrc.match(/var\s+VERSION\s*=\s*"([^"]+)"/);
   assert.ok(verMatch, "client.js must declare var VERSION");
