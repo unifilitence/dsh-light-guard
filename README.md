@@ -16,18 +16,19 @@
 - **无常驻轮询**。不定时扫描目录或上报心跳。安装时检测到已有 `dsh-lag-guard` 流补丁就避让，停用时只撤回仍由护航控制的方法和样式。
 - **实验性功能（默认关闭）**。可选代码块限高与隔离、激进渲染裁剪和重复终端日志折叠。
 
-### 一键安装（安装后重启一次 DSH，打开「设置 → 轻量护航」）
+### 安装与更新
+
+**Desktop** 请在桌面应用中打开「插件 → 添加插件」，选择安装第三方插件，填入 npm 包名 `dsh-light-guard`。已安装时在插件管理页检查更新。DSH 0.4.0-rc.1 的独立 CLI 不管理 Desktop 配置。
+
+**Web** 可使用下面的命令。
 
 ```bash
-# Desktop 版（推荐，走 npm）
-dsh plugin --profile desktop add dsh-light-guard
-
-# 或从 GitHub 安装
-dsh plugin --profile desktop add github:unifilitence/dsh-light-guard
-
-# Web 版把 desktop 换成 web 即可
 dsh plugin --profile web add dsh-light-guard
 ```
+
+**如果 DSH 0.4 提示版本不兼容**，请核对实际选中的插件版本。护航从 1.0.1 开始支持 0.4。新版本刚发布时，包管理器可能仍为 `@latest` 选择旧版。可以等待更新，或指定已验证的兼容版本，例如 Web 端的 `dsh plugin --profile web add dsh-light-guard@1.0.1`。无需给旧版添加兼容豁免。
+
+安装后按提示重启 DSH，打开「设置 → 轻量护航」。
 
 ### v1.0.0 界面预览
 
@@ -116,6 +117,15 @@ dsh plugin --profile web add dsh-light-guard
 3. **解除保护**。在冷归档库展开「查看和解除保护」。如果另一窗口修改了名单，点「刷新名单」后重新预览。会话和工作区各可添加 500 条规则。
 
 手动保护只约束轻量护航的文件冷归档和缓存归位，不改变 DSH 官方归档。官方置顶也会自动排除。取消置顶不影响手动保护，解除单条保护也不会取消整个工作区的保护。升级后请重启 DSH，以加载新菜单和宿主接口。
+
+### 冷归档还原后在哪里找会话
+
+在「冷归档库 → 检索与还原」点击「还原」。从 v1.0.2 开始，提示会分别说明文件是否已移回、会话是否回到原工作区。文件已还原时无需再次还原。
+
+- 原工作区已不存在或没有原工作区记录时，刷新侧栏后展开「未分组」。必要时先保存草稿，再刷新前端。
+- 会话已经属于其他工作区时，请在所属工作区查找。护航不会强制改动归属。
+- 其他项目目录已有同一 ID 的会话文件时，护航会暂停该条还原，保留已有文件和冷归档，避免 DSH 读到重复日志。
+- 若提示已恢复 DSH 官方归档状态，请在官方归档中查看。元数据缓存未能还原时会单独提示。
 
 ### 使用提示
 
@@ -208,8 +218,10 @@ Windows、DSH `0.3.0-rc.5` Web、无头 Edge，窗口 1440 × 900。同一条合
 
 ## 卸载与安全红线 / Remove & Safety
 
+Desktop 请在应用内的插件管理页卸载。Web 可运行以下命令。
+
 ```bash
-dsh plugin --profile desktop remove dsh-light-guard
+dsh plugin --profile web remove dsh-light-guard
 ```
 
 - 已归档会话完整保留在 `$DSH_HOME/sessions-archive/`，绝不随卸载丢失；
@@ -222,7 +234,7 @@ dsh plugin --profile desktop remove dsh-light-guard
 
 本项目是一次完整的人机协作开源实践：
 - **人类作者**负责：发现真实卡顿痛点、定义产品定位与 4 套场景预设、把关安全红线与工程取舍（“做什么”与“刻意不做什么”）、以及真机验收。
-- **AI 协作者**。Antigravity（Gemini 4 Neon）参与前期开发、性能排查及 v0.13.0–v0.14.0 功能与基准实现。Codex（GPT）参与 v0.11.0–v0.14.1 的事件适配、归档保护、分页、发布前修复与隔离验证，以及 v0.15.0–v1.0.0 的记录器、策略试用、界面精简、前端拆分与验证。
+- **AI 协作者**。Antigravity（Gemini 4 Neon）参与前期开发、性能排查、v0.13.0–v0.14.0 功能与基准实现及 v1.0.1 适配。Codex（GPT）参与 v0.11.0–v0.14.1 的事件适配、归档保护、分页、发布前修复与隔离验证，以及 v0.15.0–v1.0.0 的记录器、策略试用、界面精简、前端拆分与验证及 v1.0.2 的还原修复。
 
 *Human-directed development with assistance from Antigravity (Gemini 4 Neon) and Codex (GPT).*
 

@@ -107,6 +107,9 @@
     };
 
     var archiveReasons = {
+      "session-already-live": "其他项目已有相同 ID 的会话。请在所属工作区查找，冷归档已保留。",
+      "destination-exists": "原位置已有同名会话，未覆盖，冷归档已保留。",
+      "archive-not-found": "找不到这条冷归档，请刷新列表。",
       "sqlite-store": "检测到 SQLite 存储目录，已暂停文件归档、还原和缓存归位。请使用 DSH 官方归档。",
       "storage-unverified": "无法核实存储目录，已暂停文件操作。",
       "protection-unavailable": "无法读取保护名单，已暂停归档。",

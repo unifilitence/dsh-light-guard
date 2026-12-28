@@ -404,10 +404,11 @@
           loaf.finishedAt && activeTab !== "doctor" ? h("button", { style: btnBase, onClick: function () { setActiveTab("doctor"); } }, "查看卡顿记录") : null,
         // Status toast banner
         msg ? (function () {
+          var isWarning = msg.indexOf("请注意：") === 0;
           var isErr = /失败|异常|未找到|错误/.test(msg);
           var isOk = !isErr && /成功|完成|已复制|已切换|已还原|已归档|已保存|已清空/.test(msg);
-          var tone = isErr ? "#ef4444" : isOk ? "#10b981" : "#3b82f6";
-          var toneBg = isErr ? "rgba(239,68,68,0.1)" : isOk ? "rgba(16,185,129,0.1)" : "rgba(59,130,246,0.1)";
+          var tone = isWarning ? "#d97706" : isErr ? "#ef4444" : isOk ? "#10b981" : "#3b82f6";
+          var toneBg = isWarning ? "rgba(217,119,6,0.1)" : isErr ? "rgba(239,68,68,0.1)" : isOk ? "rgba(16,185,129,0.1)" : "rgba(59,130,246,0.1)";
           return h("div", {
             style: {
               display: "flex",

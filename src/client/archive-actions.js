@@ -118,16 +118,44 @@
         }).catch(function (e) { if (requestId === requests.list) setMsg("归档库读取失败：" + e.message); });
       }
 
+      function restoreMessage(entry, item) {
+        var message = "会话「" + (entry.title || entry.sessionId) + "」的文件已还原。";
+        var status = item && item.workspaceStatus;
+        var official = item && item.officialArchiveStatus;
+        var warning = status !== "attached" && status !== "unassigned";
+        if (status === "attached") message += "已回到原工作区。";
+        else if (status === "missing") message += "原工作区已不存在。";
+        else if (status === "conflict") message += "此会话已属于其他工作区，请在所属工作区查找。";
+        else if (status === "unassigned") message += "归档中没有原工作区记录。";
+        else if (status === "unavailable") message += "DSH 工作区服务不可用。";
+        else message += "未能确认原工作区归属。";
+
+        if (official === "restored") {
+          message += "请在 DSH 官方归档中查看。";
+        } else {
+          if (official && official !== "not-requested") {
+            warning = true;
+            message += official === "pinned" ? "保留了会话置顶，未重新归档。" : "未恢复原来的 DSH 官方归档状态。";
+          }
+          if (status !== "attached" && status !== "conflict") {
+            message += "请刷新侧栏后在「未分组」中查找。";
+          }
+        }
+        if (item && item.cacheStatus === "not-restored") {
+          warning = true;
+          message += "未还原归档中的元数据缓存。";
+        }
+        return (warning ? "请注意：" : "") + message;
+      }
+
       function doRestoreOne(entry) {
         apiPost("archive/restore", { items: [{ workspace: entry.workspace, sessionId: entry.sessionId }] }).then(function (res) {
           if (res && res.ok && res.restoredCount > 0) {
             loadArchiveList(archList ? archList.query : archQ, archList && archList.page);
-            finishWithSidebarRefresh(
-              "已成对还原会话「" + (entry.title || entry.sessionId) + "」及元数据缓存到热区",
-              true
-            );
+            finishWithSidebarRefresh(restoreMessage(entry, res.restored && res.restored[0]), true);
           } else {
-            setMsg("还原失败：" + (res && res.reason ? archiveReason(res.reason) : JSON.stringify(res && res.failed)));
+            var failure = res && res.failed && res.failed[0];
+            setMsg("还原失败：" + archiveReason((res && res.reason) || (failure && failure.reason)));
           }
         }).catch(function (e) { setMsg("还原异常：" + e.message); });
       }

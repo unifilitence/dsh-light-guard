@@ -146,6 +146,10 @@ test("archiver: path guard, active-session guard, reversible archive and restore
     const restored = await restoreArchive(home, [{ workspace: "--WS--", sessionId: "session-old-1" }], { workspaceRegistry: fakeWsReg });
     assert.equal(restored.ok, true);
     assert.equal(restored.restoredCount, 1);
+    assert.deepEqual(restored.restored[0], {
+      workspace: "--WS--", sessionId: "session-old-1", workspaceStatus: "attached",
+      officialArchiveStatus: "not-requested", cacheStatus: "restored"
+    });
     assert.equal(wsSessions.includes("session-old-1"), true, "session must be re-attached to original workspace on restore");
     const stBack = await stat(path.join(home, "sessions", "--WS--", "session-old-1"));
     assert.equal(stBack.isDirectory(), true);
@@ -160,6 +164,125 @@ test("archiver: path guard, active-session guard, reversible archive and restore
   } finally {
     await rm(home, { recursive: true, force: true });
   }
+});
+
+for (const status of ["missing", "conflict", "unavailable", "failed"]) {
+  test("restore: file is readable and cold index cleared when workspace is " + status, async (t) => {
+    const home = await makeTempHome();
+    t.after(() => rm(home, { recursive: true, force: true }));
+    const item = { workspace: "--WS--", sessionId: "session-old-1" };
+    const ws = { id: "original", sessionIds: [item.sessionId], detachSession() { this.sessionIds = []; } };
+    const registry = {
+      list: () => [ws], archivedSessionIds: [item.sessionId],
+      unarchiveSession() { this.archivedSessionIds = []; }
+    };
+    const archived = await runArchive(home, [item], { workspaceRegistry: registry });
+    assert.equal(archived.movedCount, 1);
+    assert.equal(archived.moved[0].originWorkspaceId, "original");
+    const calls = [];
+    const target = {
+      list: () => [], pinnedSessionIds: [],
+      get(id) {
+        calls.push(["get", id]);
+        if (status === "missing") return undefined;
+        return { attachSession(sid) {
+          calls.push(["attach", sid]);
+          throw Object.assign(new Error("private host details"), {
+            code: status === "conflict" ? "WORKSPACE_SESSION_OWNED" : "EIO"
+          });
+        } };
+      },
+      archiveSession(sid) { calls.push(["archive", sid]); }
+    };
+    const options = status === "unavailable" ? {} : { workspaceRegistry: target };
+    const result = await restoreArchive(home, [item], options);
+    assert.deepEqual(calls, status === "unavailable" ? [] : status === "missing"
+      ? [["get", "original"], ["archive", item.sessionId]]
+      : [["get", "original"], ["attach", item.sessionId]]);
+    assert.deepEqual(result, {
+      ok: true, restoredCount: 1, failedCount: 0, failed: [],
+      restored: [{ ...item, workspaceStatus: status, cacheStatus: "restored",
+        officialArchiveStatus: status === "missing" ? "restored" : status === "unavailable" ? "unavailable" : "skipped" }]
+    });
+    assert.equal(await readFile(path.join(home, "sessions", item.workspace, item.sessionId, "session.v4.jsonl.zstd"), "utf8"), "x".repeat(4096));
+    assert.equal((await listArchive(home)).totalCount, 0);
+    const again = await restoreArchive(home, [item], options);
+    assert.equal(again.restoredCount, 0);
+    assert.deepEqual(again.failed, [{ ...item, reason: "archive-not-found" }]);
+  });
+}
+
+test("restore: preserve another workspace's session even without a usable original workspace", async (t) => {
+  const home = await makeTempHome();
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const entries = [
+    { workspace: "--WS--", sessionId: "lost", originWorkspaceId: "gone", wasOfficialArchived: true },
+    { workspace: "--WS--", sessionId: "legacy", wasOfficialArchived: true }
+  ];
+  for (const item of entries) {
+    await mkdir(path.join(home, "sessions-archive", item.workspace, item.sessionId), { recursive: true });
+  }
+  await mkdir(path.dirname(archiveIndexPath(home)), { recursive: true });
+  await writeFile(archiveIndexPath(home), JSON.stringify({ version: 1, entries }));
+  const calls = [];
+  const other = { id: "other", sessionIds: [] };
+  const registry = {
+    list: () => [other], resolveBySession: id => { calls.push(id); return other; },
+    get() { calls.push("get"); }, pinnedSessionIds: [],
+    archiveSession() { calls.push("archive"); }
+  };
+  const result = await restoreArchive(home, entries, { workspaceRegistry: registry });
+  assert.deepEqual(calls, ["lost", "legacy"]);
+  assert.deepEqual(result.restored, entries.map(({ workspace, sessionId }) => ({
+    workspace, sessionId, workspaceStatus: "conflict", officialArchiveStatus: "skipped", cacheStatus: "not-required"
+  })));
+});
+
+for (const project of ["--OTHER--", ".backup"]) {
+  test(`restore: duplicate live id in ${project} preserves both logs, cache and cold index`, async (t) => {
+    const home = await makeTempHome();
+    t.after(() => rm(home, { recursive: true, force: true }));
+    const item = { workspace: "--WS--", sessionId: "session-old-1" };
+    assert.equal((await runArchive(home, [item])).movedCount, 1);
+    const other = path.join(home, "sessions", project, item.sessionId);
+    await mkdir(other, { recursive: true });
+    const log = "session.v4.jsonl.zstd";
+    await writeFile(path.join(other, log), "live");
+    const index = await readFile(archiveIndexPath(home));
+    let calls = 0;
+    const result = await restoreArchive(home, [item], { workspaceRegistry: { list() { calls++; return []; } } });
+    assert.deepEqual(result, { ok: true, restoredCount: 0, restored: [], failedCount: 1,
+      failed: [{ ...item, reason: "session-already-live" }] });
+    assert.equal(calls, 0);
+    assert.deepEqual(await readFile(archiveIndexPath(home)), index);
+    assert.equal(await readFile(path.join(other, log), "utf8"), "live");
+    assert.equal(await readFile(path.join(home, "sessions-archive", item.workspace, item.sessionId, log), "utf8"), "x".repeat(4096));
+    assert.ok((await stat(path.join(home, "sessions-archive", "_projcache", item.sessionId + ".json"))).isFile());
+    await assert.rejects(stat(path.join(home, "sessions", item.workspace, item.sessionId)), { code: "ENOENT" });
+  });
+}
+
+test("archive rollback: never rearchive a session pinned during detach", async (t) => {
+  const home = await makeTempHome();
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const item = { workspace: "--WS--", sessionId: "session-old-1" };
+  const calls = [];
+  const ws = {
+    id: "original", sessionIds: [item.sessionId],
+    detachSession(id) { calls.push("detach"); this.sessionIds = []; registry.pinnedSessionIds.push(id); },
+    attachSession(id) { calls.push("attach"); this.sessionIds.push(id); }
+  };
+  const registry = {
+    list: () => [ws], get: () => ws, pinnedSessionIds: [], archivedSessionIds: [item.sessionId],
+    unarchiveSession() { calls.push("unarchive"); this.archivedSessionIds = []; },
+    archiveSession() { calls.push("archive"); this.pinnedSessionIds = []; }
+  };
+  const result = await runArchive(home, [item], { workspaceRegistry: registry });
+  assert.deepEqual(result.failed, [{ ...item, reason: "registry-restore-failed" }]);
+  assert.deepEqual(calls, ["detach", "unarchive", "attach"]);
+  assert.deepEqual(registry.pinnedSessionIds, [item.sessionId]);
+  assert.deepEqual(ws.sessionIds, [item.sessionId]);
+  assert.equal(await readFile(path.join(home, "sessions", item.workspace, item.sessionId, "session.v4.jsonl.zstd"), "utf8"), "x".repeat(4096));
 });
 
 test("archive: appending to an existing log invalidates a preview even with an old directory timestamp", async (t) => {
@@ -582,6 +705,7 @@ test("archiver #4 & #5: supports ~-encoded workspace segments, decodes labels, f
     const restRes = await restoreArchive(tmpRoot, [{ workspace: ws, sessionId: "sess-main-1" }]);
     assert.equal(restRes.ok, true);
     assert.equal(restRes.restoredCount, 1);
+    assert.equal(restRes.restored[0].workspaceStatus, "unassigned");
   } finally {
     await rm(tmpRoot, { recursive: true, force: true });
   }
@@ -590,7 +714,7 @@ test("archiver #4 & #5: supports ~-encoded workspace segments, decodes labels, f
 test("client #6: cold archive, restore, and sync-cache trigger ctx.sessions.refresh() with fallback hint", async () => {
   const clientSrc = await readFile(new URL("../lib/client.js", import.meta.url), "utf8");
 
-  function mountClient({ sessionsSvc, previewItems, delayedPreview }) {
+  function mountClient({ sessionsSvc, previewItems, delayedPreview, restoreItem }) {
     const states = [];
     let cursor = 0;
     const effects = [];
@@ -624,7 +748,7 @@ test("client #6: cold archive, restore, and sync-cache trigger ctx.sessions.refr
         return respond({ ok: true, selectedCount: items.length, items, skipped: { subagent: 0, active: 0 } });
       }
       if (url.endsWith("/archive/run")) return respond({ ok: true, movedCount: 1, failedCount: 0, failedSummary: [] });
-      if (url.endsWith("/archive/restore")) return respond({ ok: true, restoredCount: 1, failed: [] });
+      if (url.endsWith("/archive/restore")) return respond({ ok: true, restoredCount: 1, failed: [], restored: restoreItem ? [restoreItem] : undefined });
       if (url.endsWith("/archive/sync-cache")) return respond({ ok: true, detachedFromSidebar: 1, removedFromOfficialArchive: 0, movedCount: 0 });
       return respond({ ok: false });
     };
@@ -727,6 +851,27 @@ test("client #6: cold archive, restore, and sync-cache trigger ctx.sessions.refr
   await uiFallback.clickButton("还原");
   const msgText = uiFallback.textOf(uiFallback.render());
   assert.ok(msgText.includes("软刷新前端界面"), "fallback receipt must guide user to soft-reload when sessions.refresh() fails");
+  assert.ok(msgText.includes("未能确认原工作区归属"), "older hosts do not confirm attachment");
+
+  for (const [restoreItem, expected, absent] of [
+    [{ workspaceStatus: "attached" }, "已回到原工作区。", "未分组"],
+    [{ workspaceStatus: "attached", officialArchiveStatus: "pinned" }, "保留了会话置顶，未重新归档。", "未分组"],
+    [{ workspaceStatus: "missing" }, "原工作区已不存在。请刷新侧栏后在「未分组」中查找。", "已回到原工作区"],
+    [{ workspaceStatus: "conflict" }, "此会话已属于其他工作区，请在所属工作区查找。", "未分组"],
+    [{ workspaceStatus: "failed" }, "未能确认原工作区归属。请刷新侧栏后在「未分组」中查找。", "已回到原工作区"],
+    [{ workspaceStatus: "unavailable" }, "DSH 工作区服务不可用。请刷新侧栏后在「未分组」中查找。", "已回到原工作区"],
+    [{ workspaceStatus: "missing", officialArchiveStatus: "restored" }, "请在 DSH 官方归档中查看。", "未分组"],
+    [{ workspaceStatus: "attached", cacheStatus: "not-restored" }, "未还原归档中的元数据缓存。", "已成对还原"]
+  ]) {
+    const panel = mountClient({ sessionsSvc: { refresh: async () => {} }, restoreItem });
+    await panel.flush();
+    await panel.clickButton("冷归档库");
+    await panel.clickButton("还原");
+    const receipt = panel.textOf(panel.render());
+    assert.ok(receipt.includes("会话「旧会话」的文件已还原。"));
+    assert.ok(receipt.includes(expected), expected);
+    assert.equal(receipt.includes(absent), false);
+  }
 
   const many = Array.from({ length: 260 }, (_, i) => ({
     workspace: "ws", sessionId: "id-" + i, title: "Item-" + i, ageDays: 60, mb: 1,
